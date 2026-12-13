@@ -1,4 +1,4 @@
-"""Split data/raw/ classes into data/processed/{train,val,test}/ (80/10/10).
+"""Split data/raw/ classes into data/processed/{train,val,test}/ (25/25/50).
 
 Usage:
     poetry run python -m src.data.06_split
@@ -13,17 +13,17 @@ from pathlib import Path
 
 from src.utils import PROCESSED_DIR, RAW_DIR, list_images, safe_copy
 
-TRAIN_RATIO = 0.80
-VAL_RATIO = 0.10
-TEST_RATIO = 0.10
+TRAIN_RATIO = 0.25
+VAL_RATIO = 0.25
+TEST_RATIO = 0.50
 SEED = 42
 
 
 def split_class(class_dir: Path) -> dict[str, int]:
     """Deterministically copy class images into train, val, and test splits."""
     images = list_images(class_dir)
-    random.seed(SEED)
-    random.shuffle(images)
+    rng = random.Random(SEED)
+    rng.shuffle(images)
 
     n = len(images)
     n_train = int(n * TRAIN_RATIO)
@@ -49,7 +49,7 @@ def split_class(class_dir: Path) -> dict[str, int]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Stratified 80/10/10 split into data/processed/.")
+    parser = argparse.ArgumentParser(description="Stratified 25/25/50 split into data/processed/.")
     parser.add_argument("--no-clean", action="store_true", help="Do not delete existing processed/")
     args = parser.parse_args()
 

@@ -1,9 +1,8 @@
-"""Maintenance CLI for restoring quarantined images or clearing staging folders.
+"""Maintenance CLI for restoring extradata images or clearing staging folders.
 
 Usage:
-    poetry run python -m src.data.11_manage restore broken
     poetry run python -m src.data.11_manage restore extra
-    poetry run python -m src.data.11_manage restore suspicious --dry-run
+    poetry run python -m src.data.11_manage restore extra --dry-run
     poetry run python -m src.data.11_manage clear broken --hard
     poetry run python -m src.data.11_manage clear processed
     poetry run python -m src.data.11_manage clear processed --merge --move
@@ -20,7 +19,6 @@ from src.utils import (
     EXTRA_DIR,
     PROCESSED_DIR,
     RAW_DIR,
-    SUSPICIOUS_DIR,
     count_images,
     folder_size_bytes,
     human_mb,
@@ -31,9 +29,7 @@ from src.utils import (
 
 ALL_SPLITS = ["train", "val", "test"]
 RESTORE_TARGETS = {
-    "broken": BROKEN_DIR,
     "extra": EXTRA_DIR,
-    "suspicious": SUSPICIOUS_DIR,
 }
 
 

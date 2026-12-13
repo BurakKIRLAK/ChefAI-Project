@@ -20,7 +20,7 @@ from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, LRScheduler, S
 from torch.optim.swa_utils import AveragedModel, update_bn
 from torch.utils.data import DataLoader
 
-from src.models.config import CLASS_TO_IDX, ModelConfig, TrainConfig
+from src.models.config import CLASS_TO_IDX, CLASSES, ModelConfig, TrainConfig
 from src.models.dataset import FoodDataset, get_eval_transforms, get_train_transforms
 from src.models.engine import evaluate, set_seed, train_one_epoch
 from src.models.model import build_model
@@ -283,6 +283,7 @@ def main() -> None:
                     "val_acc": val_acc,
                     "train_acc": train_acc,
                     "num_classes": model_cfg.num_classes,
+                    "classes": CLASSES,
                 },
                 best_path,
             )
@@ -308,6 +309,7 @@ def main() -> None:
                     "val_acc": swa_val_acc,
                     "train_acc": 0.0,
                     "num_classes": model_cfg.num_classes,
+                    "classes": CLASSES,
                 },
                 best_path,
             )
@@ -315,17 +317,25 @@ def main() -> None:
 
     if not args.no_mlflow:
         try:
-            log_model = ema_model if (use_ema and ema_model is not None) else model
+            log_model = build_model(
+                model_name=model_cfg.model_name,
+                num_classes=model_cfg.num_classes,
+                pretrained=False,
+                dropout=model_cfg.dropout,
+            )
+            if best_path.exists():
+                ckpt = torch.load(best_path, map_location="cpu", weights_only=False)
+                log_model.load_state_dict(ckpt["model_state"])
             log_model.eval()
             mlflow.log_metric("best_val_acc", best_val_acc)
             try:
                 mlflow.log_artifact(str(best_path), artifact_path="checkpoint")
                 mlflow.pytorch.log_model(
-                    log_model.cpu(),
+                    log_model,
                     "model",
                     registered_model_name=f"chefai-{model_cfg.model_name}",
                 )
-                print("MLflow artifact and model logged.")
+                print("MLflow artifact and champion model logged.")
             except Exception as e:
                 print(f"WARN: MLflow artifact upload failed (local checkpoint safe): {e}")
         finally:

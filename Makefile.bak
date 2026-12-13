@@ -1,0 +1,363 @@
+# ============================================================
+# ChefAI - Makefile
+# ============================================================
+
+.DEFAULT_GOAL := help
+SHELL := /bin/bash
+
+PYTHON  := poetry run python
+COMPOSE := cd docker && docker compose
+
+EPOCHS     ?= 50
+BATCH_SIZE ?= 8
+OUTPUT     ?= project_export.txt
+N_TRIALS   ?= 5
+
+.PHONY: help install setup check \
+        lint format typecheck precommit test test-cov \
+        up docker-up docker-down docker-logs docker-ps \
+        clean-docker \
+        data-status data-pipeline data-move-broken data-move-suspicious data-remove-dups data-trim data-split data-renumber data-merge-move data-merge-dry data-restore-broken data-restore-extra data-clear-processed \
+        train train-quick train-bg logs stop \
+        evaluate explain tune best-acc open-confusion open-shap \
+        mlflow-ui mlflow-runs mlflow-promote \
+        export export-clean \
+        clean clean-all rebuild docker-up-monitor
+
+# ------------------------------------------------------------
+# HELP
+# ------------------------------------------------------------
+help:  ## Bu yardim mesajini goster
+	@echo "ChefAI - Kullanilabilir komutlar:"
+	@echo ""
+	@echo "  KURULUM"
+	@echo "    make install              Bagimliliklari kur"
+	@echo "    make setup                Kurulum + pre-commit hook"
+	@echo ""
+	@echo "  KONTROL"
+	@echo "    make check                Genel setup kontrolu"
+	@echo "    make lint                 Ruff ile kod kontrolu"
+	@echo "    make format               Ruff ile formatla"
+	@echo "    make typecheck            mypy tip kontrolu"
+	@echo "    make precommit            Tum pre-commit hook'lari"
+	@echo "    make test                 pytest testleri"
+	@echo "    make test-cov             pytest + coverage"
+	@echo ""
+	@echo "  DOCKER"
+	@echo "    make up                   Tum stack + MLflow UI ac"
+	@echo "    make docker-up            Tum stack baslat (API+MLflow+MinIO+PG+Monitoring)"
+	@echo "    make docker-up-monitor    Sadece monitoring (Prometheus + Grafana)"
+	@echo "    make docker-down          Servisleri durdur"
+	@echo "    make docker-logs          Docker log'lari izle"
+	@echo "    make docker-ps            Servis durumu"
+	@echo "    make clean-docker         Kullanilmayan image/container/cache sil (ONAY)"
+	@echo "    make rebuild              API rebuild + tum stack baslat"
+	@echo ""
+	@echo "  DATA"
+	@echo "    make data-status          Durum raporu"
+	@echo "    make data-pipeline        Tum pipeline"
+	@echo "    make data-move-broken     Bozuk/kucuk ayir"
+	@echo "    make data-move-suspicious Filigran/menu supheli ayir (dry-run)"
+	@echo "    make data-remove-dups     Duplicate sil"
+	@echo "    make data-trim            Fazlaliklari tasi"
+	@echo "    make data-split           Train/val/test bol"
+	@echo "    make data-merge-move      processed -> raw TASI (DUPLICATE RISKI)"
+	@echo "    make data-merge-dry       processed -> raw on izleme"
+	@echo "    make data-restore-broken  brokendata -> raw geri tasi"
+	@echo "    make data-restore-extra   extradata -> raw geri tasi"
+	@echo "    make data-clear-processed processed klasorunu sil"
+	@echo "    make data-renumber        Goruntuleri 000001'den baslat"
+	@echo ""
+	@echo "  MODEL"
+	@echo "    make train                Tam egitim ($(EPOCHS) epoch)"
+	@echo "    make train-quick          Hizli test (3 epoch)"
+	@echo "    make train-bg             Arka planda egitim"
+	@echo "    make logs                 Egitim log izle"
+	@echo "    make stop                 Egitimi durdur"
+	@echo "    make evaluate             Test degerlendirmesi"
+	@echo "    make explain              GradCAM aciklanabilirlik"
+	@echo "    make tune                 Optuna hiperparametre"
+	@echo "    make best-acc             En iyi dogruluk"
+	@echo "    make open-confusion       Confusion matrix ac"
+	@echo "    make open-shap            SHAP heatmap ac"
+	@echo ""
+	@echo "  MLFLOW"
+	@echo "    make mlflow-ui            MLflow UI ac"
+	@echo "    make mlflow-runs          Run'lari listele"
+	@echo "    make mlflow-promote       Modeli Production'a al"
+	@echo ""
+	@echo "  EXPORT & CLEAN"
+	@echo "    make export               Kodu export et"
+	@echo "    make export-clean         Eski sil + yeni olustur"
+	@echo "    make clean                Python cache temizle"
+	@echo "    make clean-all            Python cache + proje image + log"
+	@echo ""
+	@echo "Degiskenler (ornek: make train EPOCHS=30 BATCH_SIZE=4):"
+	@echo "  EPOCHS     = $(EPOCHS)"
+	@echo "  BATCH_SIZE = $(BATCH_SIZE)"
+	@echo "  OUTPUT     = $(OUTPUT)"
+	@echo "  N_TRIALS   = $(N_TRIALS)"
+	@echo ""
+
+# ------------------------------------------------------------
+# SETUP
+# ------------------------------------------------------------
+install:  ## Bagimliliklari kur (poetry install)
+	poetry install
+
+setup: install  ## Kurulum + pre-commit hook
+	poetry run pre-commit install
+	@echo "Setup tamamlandi."
+
+# ------------------------------------------------------------
+# CHECK
+# ------------------------------------------------------------
+check:  ## Genel setup kontrolu (paket, CUDA, docker, data, git)
+	@echo "=========================================="
+	@echo "  ChefAI SETUP CHECK"
+	@echo "=========================================="
+	@echo "[1] Poetry + venv"
+	@poetry --version
+	@poetry env info --path
+	@echo ""
+	@echo "[2] Python packages"
+	@$(PYTHON) scripts/check_packages.py
+	@echo ""
+	@echo "[3] CUDA"
+	@$(PYTHON) -c "import torch; print('  torch:', torch.__version__); print('  cuda:', torch.cuda.is_available()); print('  gpu:', torch.cuda.get_device_name(0)) if torch.cuda.is_available() else None"
+	@echo ""
+	@echo "[4] pre-commit"
+	@test -f .git/hooks/pre-commit && echo "  OK   hook installed" || echo "  FAIL hook missing"
+	@echo ""
+	@echo "[5] Docker services"
+	@$(COMPOSE) ps
+	@echo ""
+	@echo "[6] Git"
+	@echo "  branch: $$(git branch --show-current)"
+	@echo "  commits: $$(git rev-list --count HEAD)"
+	@echo ""
+	@echo "[7] Data"
+	@echo "  raw classes: $$(find data/raw -maxdepth 1 -type d 2>/dev/null | tail -n +2 | wc -l)"
+	@echo "  raw images:  $$(find data/raw -type f 2>/dev/null | wc -l)"
+	@echo "  processed:   $$(find data/processed -type f 2>/dev/null | wc -l)"
+	@echo ""
+	@echo "=========================================="
+
+# ------------------------------------------------------------
+# CODE QUALITY
+# ------------------------------------------------------------
+lint:  ## Ruff ile kod kontrolu
+	poetry run ruff check src/ tests/ scripts/
+
+format:  ## Ruff ile kodu formatla
+	poetry run ruff format src/ tests/ scripts/
+	poetry run ruff check --fix src/ tests/ scripts/
+
+typecheck:  ## mypy tip kontrolu
+	poetry run mypy src/
+
+precommit:  ## Tum pre-commit hook'lari calistir
+	poetry run pre-commit run --all-files
+
+# ------------------------------------------------------------
+# TEST
+# ------------------------------------------------------------
+test:  ## pytest testleri
+	poetry run pytest tests/ -v
+
+test-cov:  ## pytest + coverage
+	poetry run pytest tests/ -v --cov=src --cov-report=term-missing
+
+# ------------------------------------------------------------
+# DOCKER
+# ------------------------------------------------------------
+up:  ## Tum stack baslat + MLflow UI ac
+	$(COMPOSE) --profile app --profile monitor up -d
+	@sleep 3
+	@$(MAKE) --no-print-directory mlflow-ui
+	@echo "Servisler hazir:"
+	@echo "  API        : http://localhost:8000/docs (deploy sonrasi)"
+	@echo "  MLflow     : http://localhost:5000"
+	@echo "  MinIO      : http://localhost:9001"
+	@echo "  Prometheus : http://localhost:9090"
+	@echo "  Grafana    : http://localhost:3000 (admin/admin)"
+
+docker-up:  ## Tum stack baslat (API + MLflow + MinIO + PostgreSQL + Monitoring)
+	$(COMPOSE) --profile app --profile monitor up -d
+	@echo "Servisler baslatildi."
+	@echo "MLflow: http://localhost:5000"
+
+docker-up-monitor:  ## Monitoring stack baslat (Prometheus + Grafana)
+	cd docker && docker compose --profile monitor up -d
+	@echo "Prometheus: http://localhost:9090"
+	@echo "Grafana   : http://localhost:3000 (admin/admin)"
+
+docker-down:  ## Servisleri durdur
+	$(COMPOSE) down
+
+docker-logs:  ## Docker log'larini canli izle
+	$(COMPOSE) logs -f
+
+docker-ps:  ## Docker servis durumu
+	$(COMPOSE) ps
+
+clean-docker:  ## Kullanilmayan image/container/cache sil (ONAY SORAR)
+	@echo "[1/3] Docker build cache siliniyor..."
+	docker builder prune
+	@echo ""
+	@echo "[2/3] Kullanilmayan (dangling) image'lar siliniyor..."
+	docker image prune
+	@echo ""
+	@echo "[3/3] Durmus container'lar siliniyor..."
+	docker container prune
+	@echo ""
+	@echo "Temizlik tamamlandi."
+
+rebuild:  ## API image rebuild + tum stack (API + monitoring) baslat
+	@echo "chefai-api image yeniden build ediliyor..."
+	cd docker && docker compose build chefai-api
+	@echo "Tum stack baslatiliyor..."
+	cd docker && docker compose --profile app --profile monitor up -d
+	@echo "Rebuild tamam. Servisler:"
+	@echo "  API        : http://localhost:8000/docs"
+	@echo "  MLflow     : http://localhost:5000"
+	@echo "  MinIO      : http://localhost:9001"
+	@echo "  Prometheus : http://localhost:9090"
+	@echo "  Grafana    : http://localhost:3000 (admin/admin)"
+
+# ------------------------------------------------------------
+# DATA
+# ------------------------------------------------------------
+data-status:  ## Data durum raporu
+	$(PYTHON) -m src.data.10_status
+
+data-pipeline:  ## Tum data pipeline (suspicious -> broken -> dedup -> trim -> renumber -> split)
+	$(PYTHON) -m src.data.02_filter_suspicious --move --yes
+	$(PYTHON) -m src.data.02_filter_broken
+	$(PYTHON) -m src.data.03_deduplicate
+	$(PYTHON) -m src.data.04_trim
+	$(PYTHON) -m src.data.07_renumber --raw-only
+	$(PYTHON) -m src.data.06_split
+
+data-move-suspicious:  ## Filigran/menu karti supheli gorselleri tara (preview)
+	$(PYTHON) -m src.data.02_filter_suspicious --preview
+	@echo ""
+	@echo "DRY RUN tamam. Gercekten tasimak icin:"
+	@echo "  poetry run python -m src.data.02_filter_suspicious --move"
+
+data-move-broken:  ## Bozuk/kucuk gorselleri ayir
+	$(PYTHON) -m src.data.02_filter_broken
+
+data-remove-dups:  ## Duplicate gorselleri sil
+	$(PYTHON) -m src.data.03_deduplicate
+
+data-trim:  ## Fazlaliklari extradata'ya tasi
+	$(PYTHON) -m src.data.04_trim
+
+data-split:  ## Train/val/test bol
+	$(PYTHON) -m src.data.06_split
+
+data-renumber:  ## Tum goruntuleri 000001... formatina cevir
+	$(PYTHON) -m src.data.07_renumber
+
+data-restore-broken:  ## brokendata -> raw geri tasi
+	$(PYTHON) -m src.data.11_manage restore broken
+
+data-restore-extra:  ## extradata -> raw geri tasi
+	$(PYTHON) -m src.data.11_manage restore extra
+
+data-clear-processed:  ## processed klasorunu sil
+	$(PYTHON) -m src.data.11_manage clear processed
+
+data-merge-move:  ## processed -> raw TASI (DUPLICATE RISKI)
+	$(PYTHON) -m src.data.11_manage clear processed --merge --move
+
+data-merge-dry:  ## processed -> raw on izleme (hicbir sey yapmaz)
+	$(PYTHON) -m src.data.11_manage clear processed --merge --dry-run
+
+# ------------------------------------------------------------
+# MODEL TRAINING
+# ------------------------------------------------------------
+train:  ## Tam egitim ($(EPOCHS) epoch, batch $(BATCH_SIZE))
+	$(PYTHON) -m src.models.20_train --epochs $(EPOCHS) --batch-size $(BATCH_SIZE)
+
+train-quick:  ## Hizli test (3 epoch, MLflow yok, EMA kapali, MixUp kapali)
+	$(PYTHON) -m src.models.20_train --epochs 3 --no-mlflow --no-ema --no-mixup
+
+train-bg:  ## Egitimi arka planda baslat (train.log'a yazar)
+	@nohup $(PYTHON) -m src.models.20_train --epochs $(EPOCHS) --batch-size $(BATCH_SIZE) --no-mixup > train.log 2>&1 &
+	@echo "Egitim arka planda basladi (PID: $$!)"
+	@echo "Log dosyasi: train.log"
+	@echo "Canli izle : make logs"
+	@echo "Durdur     : make stop"
+
+logs:  ## Egitim log'unu canli izle (Ctrl+C ile cik)
+	@test -f train.log && tail -f train.log || echo "train.log bulunamadi (once 'make train-bg' calistir)"
+
+stop:  ## Arka plandaki egitimi durdur
+	@pkill -f "src.models.20_train" && echo "Egitim durduruldu." || echo "Calisan egitim yok."
+
+evaluate:  ## Test set degerlendirmesi (confusion matrix + TTA)
+	$(PYTHON) -m src.models.21_evaluate
+
+explain:  ## GradCAM aciklanabilirlik (CPU - 2GB VRAM OOM yok)
+	CUDA_VISIBLE_DEVICES="" $(PYTHON) -m src.models.22_explain --n-samples 8
+
+tune:  ## Optuna hiperparametre (N_TRIALS=$(N_TRIALS))
+	$(PYTHON) -m src.models.23_tune --n-trials $(N_TRIALS)
+
+best-acc:  ## En iyi dogruluk orani (checkpoint + MLflow)
+	@$(PYTHON) scripts/best_acc.py
+
+open-confusion:  ## Confusion matrix gorselini ac
+	@xdg-open models/confusion_matrix.png 2>/dev/null || echo "models/confusion_matrix.png yok (once 'make evaluate')"
+
+open-shap:  ## SHAP heatmap gorselini ac
+	@xdg-open models/shap_heatmap.png 2>/dev/null || echo "models/shap_heatmap.png yok (once 'make explain')"
+
+# ------------------------------------------------------------
+# MLFLOW
+# ------------------------------------------------------------
+mlflow-ui:  ## MLflow UI'yi tarayicida ac (localhost:5000)
+	@$(PYTHON) -c "import webbrowser; webbrowser.open('http://localhost:5000')" 2>/dev/null || \
+	 xdg-open http://localhost:5000 2>/dev/null || \
+	 sensible-browser http://localhost:5000 2>/dev/null || \
+	 (echo "Manuel ac: http://localhost:5000")
+
+mlflow-runs:  ## Son MLflow run'larini listele
+	@$(PYTHON) scripts/best_acc.py
+
+mlflow-promote:  ## En iyi modeli Production stage'e al
+	@$(PYTHON) -c "from mlflow.tracking import MlflowClient; c=MlflowClient('http://localhost:5000'); name='chefai-tf_efficientnetv2_b0.in1k'; vs=c.search_model_versions(f'name={name}'); v=max(vs, key=lambda x: int(x.version)); c.transition_model_version_stage(name, v.version, 'Production'); print(f'Model {name} v{v.version} -> Production')" 2>/dev/null || echo "MLflow erisilemedi veya model yok"
+
+# ------------------------------------------------------------
+# EXPORT
+# ------------------------------------------------------------
+export:  ## Tum kodu tek dosyaya export et (OUTPUT=project_export.txt)
+	@$(PYTHON) export.py -o $(OUTPUT)
+	@echo "Export: $(OUTPUT)"
+
+export-clean:  ## Eski export'u sil + yenisini olustur
+	@rm -f $(OUTPUT)
+	@$(PYTHON) export.py -o $(OUTPUT)
+	@echo "Export: $(OUTPUT)"
+
+# ------------------------------------------------------------
+# CLEAN
+# ------------------------------------------------------------
+clean:  ## Python cache temizle
+	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+	find . -type f -name "*.pyc" -delete 2>/dev/null || true
+	find . -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name ".mypy_cache" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name ".ruff_cache" -exec rm -rf {} + 2>/dev/null || true
+	@echo "Cache temizlendi."
+
+clean-all: clean  ## Python cache + proje image + log (volume'lar KORUNUR)
+	@echo "chefai-api image siliniyor..."
+	-docker rmi -f chefai-api:latest 2>/dev/null || true
+	@echo "Docker build cache temizleniyor..."
+	-docker builder prune -f 2>/dev/null || true
+	@echo "Log temizleniyor..."
+	rm -f train.log
+	@echo "Temizlik tamamlandi (MLflow volume'lari KORUNDU)."

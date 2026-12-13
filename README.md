@@ -113,14 +113,13 @@ All commands are executed from the project root.
 | Step | Script | Purpose |
 | --- | --- | --- |
 | `01` | `01_download.py` | Download missing class images using multi-engine web crawling |
-| `02` | `02_filter_suspicious.py` | Detect watermark and menu-card candidates via Canny edges and Hough lines |
-| `03` | `03_filter_broken.py` | Move corrupted or undersized images to `data/brokendata/` |
-| `04` | `04_deduplicate.py` | Remove exact pixel-level duplicates using RGB MD5 hashes |
-| `05` | `05_trim.py` | Move excess images per class to `data/extradata/` |
-| `06` | `06_split.py` | Stratified `80% / 10% / 10%` split into `data/processed/{train,val,test}` |
+| `02` | `02_filter_broken.py` | Delete corrupted or undersized images from `data/raw/` |
+| `03` | `03_deduplicate.py` | Remove exact pixel-level duplicates using RGB MD5 hashes |
+| `04` | `04_trim.py` | Move excess images per class to `data/extradata/` |
+| `06` | `06_split.py` | Stratified `25% / 25% / 50%` split into `data/processed/{train,val,test}` |
 | `07` | `07_renumber.py` | Rename images sequentially (`000001`, `000002`, ...) |
 | `10` | `10_status.py` | Print image counts and disk usage across all data folders |
-| `11` | `11_manage.py` | Restore quarantined images or clean staging directories |
+| `11` | `11_manage.py` | Restore `extradata/` images or clean staging directories |
 
 ### Common Data Commands
 
@@ -128,23 +127,18 @@ All commands are executed from the project root.
 # Check current dataset status
 poetry run python -m src.data.10_status
 
-# Preview suspicious images (dry-run by default)
-poetry run python -m src.data.02_filter_suspicious --preview
-poetry run python -m src.data.02_filter_suspicious --move
-
-# Filter broken/small images and remove duplicates
-poetry run python -m src.data.03_filter_broken
-poetry run python -m src.data.04_deduplicate
+# Delete broken/small images and remove duplicates
+poetry run python -m src.data.02_filter_broken
+poetry run python -m src.data.03_deduplicate
 
 # Trim class counts (configurable target) and renumber
-poetry run python -m src.data.05_trim --target 200
+poetry run python -m src.data.04_trim --target 200
 poetry run python -m src.data.07_renumber --raw-only
 
 # Create stratified train/val/test split
 poetry run python -m src.data.06_split
 
-# Restore quarantined data or clear processed splits
-poetry run python -m src.data.11_manage restore broken
+# Restore trimmed data or clear processed splits
 poetry run python -m src.data.11_manage restore extra
 poetry run python -m src.data.11_manage clear processed
 ```

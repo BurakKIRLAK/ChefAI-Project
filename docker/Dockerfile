@@ -29,7 +29,6 @@ RUN pip install --no-cache-dir \
     "gunicorn>=23.0" \
     "python-multipart>=0.0.20" \
     "pydantic>=2.10" \
-    "python-dotenv>=1.0" \
     "prometheus-fastapi-instrumentator>=7.0" \
     "prometheus-client>=0.21"
 
@@ -45,6 +44,6 @@ CMD ["gunicorn", \
     "src.api.main:app", \
     "--chdir", "/app", \
     "--pythonpath", "/app", \
-    "--workers", "4", \
+    "--workers", "2", \
     "--worker-class", "uvicorn.workers.UvicornWorker", \
     "--bind", "0.0.0.0:8000"]

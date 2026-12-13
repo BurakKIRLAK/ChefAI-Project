@@ -1,8 +1,8 @@
 """Remove exact pixel-level duplicate images inside each raw class using MD5 hashes.
 
 Usage:
-    poetry run python -m src.data.04_deduplicate
-    poetry run python -m src.data.04_deduplicate --dry-run
+    poetry run python -m src.data.03_deduplicate
+    poetry run python -m src.data.03_deduplicate --dry-run
 """
 
 from __future__ import annotations

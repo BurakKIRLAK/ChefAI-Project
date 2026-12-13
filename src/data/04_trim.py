@@ -1,8 +1,8 @@
 """Move excess images beyond target per class from data/raw/ to data/extradata/.
 
 Usage:
-    poetry run python -m src.data.05_trim
-    poetry run python -m src.data.05_trim --target 200 --dry-run
+    poetry run python -m src.data.04_trim
+    poetry run python -m src.data.04_trim --target 200 --dry-run
 """
 
 from __future__ import annotations
@@ -24,8 +24,8 @@ def trim_class(class_dir: Path, target_count: int, dry_run: bool) -> dict[str, i
     if len(images) <= target_count:
         return stats
 
-    random.seed(SEED)
-    random.shuffle(images)
+    rng = random.Random(SEED)
+    rng.shuffle(images)
 
     excess = images[target_count:]
     if dry_run:

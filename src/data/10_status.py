@@ -7,13 +7,11 @@ Usage:
 from __future__ import annotations
 
 from src.utils import (
-    BROKEN_DIR,
     DATA_DIR,
     EXTRA_DIR,
     PROCESSED_DIR,
     PROJECT_ROOT,
     RAW_DIR,
-    SUSPICIOUS_DIR,
     count_images,
     folder_size_bytes,
     human_mb,
@@ -82,15 +80,13 @@ def report_split() -> tuple[int, int]:
 
 
 def report_other() -> dict[str, tuple[int, int]]:
-    """Report brokendata, extradata, and suspicious folder statistics."""
+    """Report extradata folder statistics."""
     print("=" * 70)
     print("OTHER DIRECTORIES")
     print("=" * 70)
 
     folders = {
-        "brokendata": BROKEN_DIR,
         "extradata": EXTRA_DIR,
-        "suspicious": SUSPICIOUS_DIR,
     }
     results: dict[str, tuple[int, int]] = {}
     for name, path in folders.items():
@@ -123,8 +119,8 @@ def main() -> None:
     print("-" * 55)
     print(f"{'raw':<28} {raw_n:>10} {human_mb(raw_s):>14}")
     print(f"{'processed (train+val+test)':<28} {proc_n:>10} {human_mb(proc_s):>14}")
-    for name in ["brokendata", "extradata", "suspicious"]:
-        print(f"{name:<28} {other[name][0]:>10} {human_mb(other[name][1]):>14}")
+    for name, (cnt, sz) in other.items():
+        print(f"{name:<28} {cnt:>10} {human_mb(sz):>14}")
     print("-" * 55)
 
     grand_count = raw_n + proc_n + sum(v[0] for v in other.values())

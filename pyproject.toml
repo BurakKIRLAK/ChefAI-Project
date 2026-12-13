@@ -38,13 +38,11 @@ dependencies = [
     "gunicorn>=23.0",
     "python-multipart>=0.0.20",
     "pydantic>=2.10",
-    "python-dotenv>=1.0",
 
-    # Data science
+    # Data science & Vision
     "scikit-learn>=1.5",
     "pandas>=2.2",
     "matplotlib>=3.9",
-    "seaborn>=0.13",
     "opencv-python-headless<4.11",
 ]
 

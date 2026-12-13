@@ -7,20 +7,45 @@ from pathlib import Path
 
 from src.utils import MODELS_DIR, PROCESSED_DIR, RAW_DIR
 
+FALLBACK_CLASSES: list[str] = [
+    "avokado_tost",
+    "baklava",
+    "borek",
+    "bulgur_pilavi",
+    "domates_corbasi",
+    "etli_nohut",
+    "firin_sebze",
+    "gozleme",
+    "hamsi_tava",
+    "izgara_tavuk",
+    "karniyarik",
+    "kek",
+    "kisir",
+    "kofte",
+    "kurabiye",
+    "kuru_fasulye",
+    "lahmacun",
+    "manti",
+    "mercimek_corbasi",
+    "midye",
+    "omlet",
+    "pankek",
+    "patates_kizartmasi",
+    "pirinc_pilavi",
+    "pizza",
+    "simit",
+    "sutlac",
+    "tavuk_suyu_corba",
+    "yaprak_sarma",
+    "zeytinyagli_fasulye",
+]
+
 
 def _discover_classes() -> list[str]:
-    """data/raw/ altindaki sinif klasorlerini alfabetik dondur.
-
-    Docker'da data/raw/ mount edilmis olmali (docker-compose.yml volumes).
-    Yoksa sessizce bos donmek yerine net hata firlat.
-    """
+    """Return sorted class names from data/raw/, fallback to default 30 classes."""
     if not RAW_DIR.exists():
-        raise FileNotFoundError(
-            f"SINIF KLASORU BULUNAMADI: {RAW_DIR}\n"
-            f"  Docker'da calisiyorsan: docker-compose.yml'de "
-            f"'../data/raw:/app/data/raw:ro' mount'u var mi kontrol et.\n"
-            f"  Lokal'de calisiyorsan: data/raw/ klasorunun var oldugundan emin ol."
-        )
+        return sorted(FALLBACK_CLASSES)
+
     classes = sorted(
         p.name
         for p in RAW_DIR.iterdir()
@@ -28,9 +53,7 @@ def _discover_classes() -> list[str]:
         and not p.name.startswith((".", "_"))
         and p.name not in {"removed", "removed_v1", "suspicious", "reports"}
     )
-    if not classes:
-        raise ValueError(f"{RAW_DIR} bos, sinif klasoru yok")
-    return classes
+    return classes if classes else sorted(FALLBACK_CLASSES)
 
 
 CLASSES: list[str] = _discover_classes()

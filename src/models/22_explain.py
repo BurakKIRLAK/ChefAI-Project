@@ -14,7 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
-from src.models.config import CLASS_TO_IDX, IDX_TO_CLASS, MODELS_DIR, PROCESSED_DIR
+from src.models.config import CLASSES, MODELS_DIR, PROCESSED_DIR, ModelConfig
 from src.models.dataset import FoodDataset, get_eval_transforms
 from src.models.model import build_model, get_target_layer
 
@@ -74,17 +74,35 @@ def main() -> None:
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
     print(f"Checkpoint: {args.checkpoint} (val_acc={ckpt.get('val_acc', '?')})")
 
-    model = build_model(pretrained=False)
+    ckpt_classes = ckpt.get("classes")
+    classes: list[str] = list(ckpt_classes) if isinstance(ckpt_classes, list) else list(CLASSES)
+    class_to_idx: dict[str, int] = {name: i for i, name in enumerate(classes)}
+    idx_to_class: dict[int, str] = dict(enumerate(classes))
+
+    model_cfg = ModelConfig()
+    num_classes = (
+        len(ckpt_classes)
+        if isinstance(ckpt_classes, list) and ckpt_classes
+        else int(ckpt.get("num_classes", model_cfg.num_classes))
+    )
+    model = build_model(
+        model_name=model_cfg.model_name,
+        num_classes=num_classes,
+        pretrained=False,
+        dropout=model_cfg.dropout,
+    )
     model.load_state_dict(ckpt["model_state"])
     model = model.to(device).eval()
 
-    test_ds = FoodDataset(PROCESSED_DIR, "test", CLASS_TO_IDX, get_eval_transforms())
+    test_ds = FoodDataset(PROCESSED_DIR, "test", class_to_idx, get_eval_transforms())
     loader = DataLoader(test_ds, batch_size=args.n_samples, shuffle=True, num_workers=0)
     images, labels = next(iter(loader))
 
     mask = labels >= 0
     images = images[mask]
     labels = labels[mask]
+    if len(images) == 0:
+        raise RuntimeError("No valid test samples found for GradCAM")
     print(f"Generating GradCAM for {len(images)} samples")
 
     target_layer = get_target_layer(model)
@@ -108,7 +126,7 @@ def main() -> None:
 
         img = images[i].cpu().permute(1, 2, 0).numpy()
         img = (img - img.min()) / (img.max() - img.min() + 1e-8)
-        true_name = IDX_TO_CLASS[int(labels[i].item())]
+        true_name = idx_to_class[int(labels[i].item())]
 
         axes[row, col].imshow(img)
         axes[row, col].set_title(f"True: {true_name}", fontsize=8)

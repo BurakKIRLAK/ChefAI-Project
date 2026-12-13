@@ -27,7 +27,7 @@ HPO_EPOCHS = 5
 
 def objective(trial: optuna.Trial, cfg: TrainConfig, device: torch.device) -> float:
     """Evaluate a single Optuna hyperparameter trial."""
-    lr = trial.suggest_float("lr", 5e-6, 5e-4, log=True)
+    lr = trial.suggest_float("lr", 1e-4, 3e-3, log=True)
     weight_decay = trial.suggest_float("weight_decay", 1e-6, 1e-3, log=True)
     batch_size = int(trial.suggest_categorical("batch_size", [4, 6, 8]))
     dropout = trial.suggest_float("dropout", 0.1, 0.4)
@@ -36,19 +36,39 @@ def objective(trial: optuna.Trial, cfg: TrainConfig, device: torch.device) -> fl
     train_ds = FoodDataset(cfg.data_dir, "train", CLASS_TO_IDX, get_train_transforms())
     val_ds = FoodDataset(cfg.data_dir, "val", CLASS_TO_IDX, get_eval_transforms())
     train_loader = DataLoader(
-        train_ds, batch_size=batch_size, shuffle=True, num_workers=2, drop_last=True
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=cfg.num_workers,
+        pin_memory=cfg.pin_memory,
+        drop_last=True,
     )
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=2)
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=cfg.num_workers,
+        pin_memory=cfg.pin_memory,
+    )
 
     model = build_model(pretrained=True, dropout=dropout).to(device)
     criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.1)
     optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = CosineAnnealingLR(optimizer, T_max=HPO_EPOCHS)
-    scaler = GradScaler(device.type) if device.type == "cuda" else None
+    scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
 
     best_val_acc = 0.0
     for epoch in range(HPO_EPOCHS):
-        train_one_epoch(model, train_loader, criterion, optimizer, scaler, device, 1)
+        train_one_epoch(
+            model,
+            train_loader,
+            criterion,
+            optimizer,
+            scaler,
+            device,
+            cfg.grad_accum_steps,
+            use_mixup=True,
+        )
         _, val_acc = evaluate(model, val_loader, criterion, device)
         scheduler.step()
         best_val_acc = max(best_val_acc, val_acc)

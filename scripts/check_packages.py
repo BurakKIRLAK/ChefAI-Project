@@ -8,6 +8,7 @@ PACKAGES = [
     "timm",
     "numpy",
     "PIL",
+    "cv2",
     "pandas",
     "sklearn",
     "fastapi",
@@ -27,7 +28,6 @@ PACKAGES = [
     "pytest",
     "icrawler",
     "matplotlib",
-    "seaborn",
 ]
 
 missing = [p for p in PACKAGES if importlib.util.find_spec(p) is None]
