@@ -11,16 +11,18 @@ Kullanim:
 
 from __future__ import annotations
 
-from pathlib import Path
+from src.models.config import TrainConfig
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
-CHECKPOINT = Path("models/best_model.pt")
+CHECKPOINT = DEFAULT_CHECKPOINT_PATH
+CFG = TrainConfig()
 
 print("=== Local checkpoint (models/best_model.pt) ===")
 if CHECKPOINT.exists():
     try:
-        import torch
+        from src.models.model import load_checkpoint_dict
 
-        ckpt = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
+        ckpt = load_checkpoint_dict(CHECKPOINT, map_location="cpu")
         size_mb = CHECKPOINT.stat().st_size / 1024 / 1024
         acc = ckpt.get("val_acc", 0)
         epoch = ckpt.get("epoch", 0) + 1
@@ -39,8 +41,8 @@ print("=== MLflow top 5 runs ===")
 try:
     from mlflow.tracking import MlflowClient
 
-    client = MlflowClient("http://localhost:5000")
-    exp = client.get_experiment_by_name("chefai-food-classification")
+    client = MlflowClient(CFG.mlflow_tracking_uri)
+    exp = client.get_experiment_by_name(CFG.mlflow_experiment)
     if exp is None:
         print("  (experiment bulunamadi - henuz egitim yok)")
     else:

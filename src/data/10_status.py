@@ -12,9 +12,11 @@ from src.utils import (
     PROCESSED_DIR,
     PROJECT_ROOT,
     RAW_DIR,
+    SPLITS,
     count_images,
     folder_size_bytes,
     human_mb,
+    list_class_dirs,
 )
 
 
@@ -27,7 +29,7 @@ def report_raw() -> tuple[int, int]:
         print(f"  {RAW_DIR} missing!")
         return 0, 0
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     if not classes:
         print("  (empty)")
         return 0, 0
@@ -62,12 +64,12 @@ def report_split() -> tuple[int, int]:
     print("-" * 40)
 
     total_count = total_size = 0
-    for split in ["train", "val", "test"]:
+    for split in SPLITS:
         split_dir = PROCESSED_DIR / split
         if not split_dir.exists():
             print(f"{split:<10} {'-':>7} {'0':>8} {'-':>12}")
             continue
-        classes = sorted(p for p in split_dir.iterdir() if p.is_dir())
+        classes = list_class_dirs(split_dir)
         n = sum(count_images(c) for c in classes)
         s = folder_size_bytes(split_dir)
         total_count += n
@@ -94,7 +96,7 @@ def report_other() -> dict[str, tuple[int, int]]:
             print(f"{name:<25} {'MISSING':>8} {'-':>12}")
             results[name] = (0, 0)
             continue
-        classes = sorted(p for p in path.iterdir() if p.is_dir())
+        classes = list_class_dirs(path)
         n = sum(count_images(c) for c in classes)
         s = folder_size_bytes(path)
         results[name] = (n, s)

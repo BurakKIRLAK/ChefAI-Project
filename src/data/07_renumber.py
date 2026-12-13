@@ -10,11 +10,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import uuid
 from pathlib import Path
 
-from src.utils import PROCESSED_DIR, RAW_DIR, count_images, list_images
-
-ALL_SPLITS = ["train", "val", "test"]
+from src.utils import PROCESSED_DIR, RAW_DIR, SPLITS, count_images, list_class_dirs, list_images
 
 
 def renumber_class(
@@ -36,28 +35,24 @@ def renumber_class(
     if actual_names == expected_names:
         return 0
 
-    temp_paths: list[Path] = []
+    run_token = uuid.uuid4().hex[:8]
+    staged: list[tuple[Path, Path]] = []
     for i, img in enumerate(images, 1):
-        temp_path = class_dir / f"_tmp_{i:0{pad}d}{img.suffix.lower()}"
+        temp_path = class_dir / f"_tmp_{run_token}_{i:0{pad}d}{img.suffix.lower()}"
+        if temp_path.exists():
+            raise FileExistsError(f"Temp target already exists: {temp_path}")
         if not dry_run:
-            try:
-                img.rename(temp_path)
-            except Exception as e:
-                print(f"  RENAME ERROR: {img.name}: {e}")
-                continue
-        temp_paths.append(temp_path)
+            img.rename(temp_path)
+        staged.append((temp_path, img))
 
     renamed = 0
-    for i, temp in enumerate(temp_paths, 1):
+    for i, (temp, _) in enumerate(staged, 1):
         final_path = class_dir / f"{prefix}{i:0{pad}d}{temp.suffix.lower()}"
         if not dry_run:
-            try:
-                temp.rename(final_path)
-                renamed += 1
-            except Exception as e:
-                print(f"  RENAME ERROR: {temp.name}: {e}")
-        else:
-            renamed += 1
+            if final_path.exists():
+                raise FileExistsError(f"Target already exists: {final_path}")
+            temp.rename(final_path)
+        renamed += 1
 
     return renamed
 
@@ -68,7 +63,7 @@ def renumber_dir(base_dir: Path, dry_run: bool) -> int:
         print(f"  ({base_dir.name}/ missing, skipped)")
         return 0
 
-    classes = sorted(p for p in base_dir.iterdir() if p.is_dir())
+    classes = list_class_dirs(base_dir)
     if not classes:
         print("  (empty)")
         return 0
@@ -105,7 +100,7 @@ def main() -> None:
 
     if do_processed:
         splits = [s.strip() for s in args.splits.split(",") if s.strip()]
-        invalid = [s for s in splits if s not in ALL_SPLITS]
+        invalid = [s for s in splits if s not in SPLITS]
         if invalid:
             print(f"ERROR: invalid splits: {invalid}")
             return

@@ -32,8 +32,13 @@ RUN pip install --no-cache-dir \
     "prometheus-fastapi-instrumentator>=7.0" \
     "prometheus-client>=0.21"
 
+RUN useradd --create-home --shell /bin/bash appuser
+
 COPY src/ ./src/
 COPY README.md ./
+RUN chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8000
 

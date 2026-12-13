@@ -11,18 +11,17 @@ import random
 import shutil
 from pathlib import Path
 
-from src.utils import PROCESSED_DIR, RAW_DIR, list_images, safe_copy
+from src.utils import DEFAULT_SEED, PROCESSED_DIR, RAW_DIR, list_class_dirs, list_images, safe_copy
 
 TRAIN_RATIO = 0.25
 VAL_RATIO = 0.25
 TEST_RATIO = 0.50
-SEED = 42
 
 
 def split_class(class_dir: Path) -> dict[str, int]:
     """Deterministically copy class images into train, val, and test splits."""
     images = list_images(class_dir)
-    rng = random.Random(SEED)
+    rng = random.Random(DEFAULT_SEED)
     rng.shuffle(images)
 
     n = len(images)
@@ -35,16 +34,21 @@ def split_class(class_dir: Path) -> dict[str, int]:
         "test": images[n_train + n_val :],
     }
 
+    copied_counts: dict[str, int] = {}
     for split_name, split_imgs in splits.items():
         dst_dir = PROCESSED_DIR / split_name / class_dir.name
+        copied = 0
         for img in split_imgs:
-            safe_copy(img, dst_dir)
+            if safe_copy(img, dst_dir) is None:
+                raise RuntimeError(f"Failed to copy {img} to {dst_dir}")
+            copied += 1
+        copied_counts[split_name] = copied
 
     return {
         "total": n,
-        "train": len(splits["train"]),
-        "val": len(splits["val"]),
-        "test": len(splits["test"]),
+        "train": copied_counts["train"],
+        "val": copied_counts["val"],
+        "test": copied_counts["test"],
     }
 
 
@@ -62,7 +66,7 @@ def main() -> None:
         shutil.rmtree(PROCESSED_DIR)
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Ratios: train={TRAIN_RATIO}, val={VAL_RATIO}, test={TEST_RATIO} | Classes: {len(classes)}\n")
     print(f"{'Class':<25} {'Total':>7} {'Train':>7} {'Val':>6} {'Test':>6}")
     print("-" * 60)

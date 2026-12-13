@@ -19,15 +19,16 @@ from src.utils import (
     EXTRA_DIR,
     PROCESSED_DIR,
     RAW_DIR,
+    SPLITS,
     count_images,
     folder_size_bytes,
     human_mb,
+    list_class_dirs,
     list_images,
     safe_copy,
     safe_move,
 )
 
-ALL_SPLITS = ["train", "val", "test"]
 RESTORE_TARGETS = {
     "extra": EXTRA_DIR,
 }
@@ -43,7 +44,7 @@ def restore_to_raw(source_dir: Path, dry_run: bool) -> None:
         print(f"{source_dir.name}/ does not exist.")
         return
 
-    class_dirs = sorted(p for p in source_dir.iterdir() if p.is_dir())
+    class_dirs = list_class_dirs(source_dir)
     if not class_dirs:
         print(f"{source_dir.name}/ is empty.")
         return
@@ -86,7 +87,7 @@ def clear_broken(hard: bool, yes: bool, dry_run: bool) -> None:
         print("brokendata/ does not exist.")
         return
 
-    classes = sorted(p for p in BROKEN_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(BROKEN_DIR)
     total_count = sum(count_images(c) for c in classes)
     total_size = folder_size_bytes(BROKEN_DIR)
 
@@ -126,11 +127,11 @@ def clear_processed(yes: bool, dry_run: bool, merge: bool, move: bool) -> None:
     if merge:
         print(f"Merge mode: {'MOVE' if move else 'COPY'} processed -> raw")
         counts = {"files": 0, "done": 0}
-        for split in ALL_SPLITS:
+        for split in SPLITS:
             split_dir = PROCESSED_DIR / split
             if not split_dir.exists():
                 continue
-            for class_dir in sorted(p for p in split_dir.iterdir() if p.is_dir()):
+            for class_dir in list_class_dirs(split_dir):
                 for img_path in list_images(class_dir):
                     counts["files"] += 1
                     if dry_run:
@@ -143,10 +144,10 @@ def clear_processed(yes: bool, dry_run: bool, merge: bool, move: bool) -> None:
 
     total_size = folder_size_bytes(PROCESSED_DIR)
     print(f"Target: {PROCESSED_DIR} ({human_mb(total_size)})")
-    for split in ALL_SPLITS:
+    for split in SPLITS:
         sd = PROCESSED_DIR / split
         if sd.exists():
-            n = sum(count_images(c) for c in sd.iterdir() if c.is_dir())
+            n = sum(count_images(c) for c in list_class_dirs(sd))
             print(f"  {split:<6}: {n:>5} images")
 
     if dry_run:

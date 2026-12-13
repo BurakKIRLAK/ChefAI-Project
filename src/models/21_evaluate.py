@@ -7,59 +7,63 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import classification_report, confusion_matrix
-from torch.utils.data import DataLoader
 
 from src.models.config import CLASSES, MODELS_DIR, PROCESSED_DIR, ModelConfig
-from src.models.dataset import FoodDataset, get_eval_transforms
-from src.models.model import build_model
+from src.models.dataset import create_split_loader
+from src.models.model import get_device, load_model_from_checkpoint
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate model on test split with TTA.")
-    parser.add_argument("--checkpoint", type=str, default=str(MODELS_DIR / "best_model.pt"))
+    parser.add_argument("--checkpoint", type=str, default=str(DEFAULT_CHECKPOINT_PATH))
     parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
     print(f"Device: {device}")
 
-    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    model_cfg = ModelConfig()
+    model, classes, ckpt = load_model_from_checkpoint(
+        Path(args.checkpoint),
+        model_cfg,
+        CLASSES,
+        device,
+    )
     print(f"Checkpoint: {args.checkpoint} (val_acc={ckpt.get('val_acc', '?')})")
 
-    ckpt_classes = ckpt.get("classes")
-    classes: list[str] = list(ckpt_classes) if isinstance(ckpt_classes, list) else list(CLASSES)
     class_to_idx: dict[str, int] = {name: i for i, name in enumerate(classes)}
     idx_to_class: dict[int, str] = dict(enumerate(classes))
 
-    model_cfg = ModelConfig()
-    model = build_model(
-        model_name=model_cfg.model_name,
-        num_classes=len(classes),
-        pretrained=False,
-        dropout=model_cfg.dropout,
+    test_ds, loader = create_split_loader(
+        PROCESSED_DIR,
+        "test",
+        class_to_idx,
+        args.batch_size,
+        is_train=False,
+        num_workers=2,
+        image_size=model_cfg.image_size,
     )
-    model.load_state_dict(ckpt["model_state"])
-    model = model.to(device).eval()
-
-    test_ds = FoodDataset(PROCESSED_DIR, "test", class_to_idx, get_eval_transforms())
-    loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=2)
     print(f"Test samples: {len(test_ds)}")
 
     preds_list: list[int] = []
     labels_list: list[int] = []
-    with torch.no_grad():
+    with torch.inference_mode():
         for images, labels in loader:
-            mask = labels >= 0
-            if not mask.any():
-                continue
-            images = images[mask].to(device)
-            labels = labels[mask].to(device)
+            if (labels < 0).any():
+                mask = labels >= 0
+                if not mask.any():
+                    continue
+                images = images[mask]
+                labels = labels[mask]
+            images = images.to(device)
 
             h, w = images.shape[-2:]
             crop = int(h * 0.88)
@@ -75,12 +79,13 @@ def main() -> None:
                 center_crop,
                 torch.flip(center_crop, dims=[3]),
             ]
-            probs_list = [model(v).softmax(dim=1) for v in views]
+            with torch.amp.autocast(device_type=device.type, enabled=device.type == "cuda"):
+                probs_list = [model(v).float().softmax(dim=1) for v in views]
             avg_probs = torch.stack(probs_list, dim=0).mean(dim=0)
 
             preds = avg_probs.argmax(dim=1)
-            preds_list.extend(int(x) for x in preds.cpu().tolist())
-            labels_list.extend(int(x) for x in labels.cpu().tolist())
+            preds_list.extend(preds.cpu().tolist())
+            labels_list.extend(labels.tolist())
 
     if not preds_list:
         raise RuntimeError("No valid test samples found for evaluation")

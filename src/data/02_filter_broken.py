@@ -16,16 +16,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image
 from tqdm import tqdm
 
-from src.utils import RAW_DIR, REPORT_DIR, list_images
+from src.utils import RAW_DIR, REPORT_DIR, list_class_dirs, list_images
 
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL.TiffImagePlugin")
 
 MIN_SIZE = 200
 DEFAULT_WORKERS = 4
+_EXIF_ORIENTATION_TAG = 0x0112
+_EXIF_SWAP_ORIENTATIONS = {5, 6, 7, 8}
 
 
 def check_single_image(task: tuple[str, bool]) -> tuple[str, str, int, int, str]:
@@ -41,9 +43,9 @@ def check_single_image(task: tuple[str, bool]) -> tuple[str, str, int, int, str]
         with Image.open(path) as img:
             w, h = img.size
             try:
-                transposed = ImageOps.exif_transpose(img)
-                if transposed is not None:
-                    w, h = transposed.size
+                # Inspect EXIF tag only to avoid full pixel decode
+                if img.getexif().get(_EXIF_ORIENTATION_TAG) in _EXIF_SWAP_ORIENTATIONS:
+                    w, h = h, w
             except Exception:
                 pass
 
@@ -121,6 +123,7 @@ def main() -> None:
 
     csv_file = None
     csv_writer = None
+    csv_path: Path | None = None
     if not args.dry_run:
         if args.csv:
             csv_path = Path(args.csv)
@@ -133,27 +136,30 @@ def main() -> None:
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow(["class", "filename", "status", "width", "height", "reason"])
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Classes: {len(classes)}")
     print(f"Mode   : {'DRY RUN' if args.dry_run else 'DELETE'} | Quick: {args.quick}\n")
 
     grand_total = {"total": 0, "ok": 0, "small": 0, "broken": 0, "missing": 0}
-    with ProcessPoolExecutor(max_workers=args.workers) as executor:
-        for class_dir in classes:
-            s = process_class(class_dir, args.dry_run, args.quick, executor, csv_writer)
-            for k in grand_total:
-                grand_total[k] += s[k]
-            print(
-                f"  {class_dir.name:<25} total={s['total']:>4} ok={s['ok']:>4} "
-                f"small={s['small']:>3} broken={s['broken']:>3} missing={s['missing']:>2}"
-            )
+    try:
+        with ProcessPoolExecutor(max_workers=args.workers) as executor:
+            for class_dir in classes:
+                s = process_class(class_dir, args.dry_run, args.quick, executor, csv_writer)
+                for k in grand_total:
+                    grand_total[k] += s[k]
+                print(
+                    f"  {class_dir.name:<25} total={s['total']:>4} ok={s['ok']:>4} "
+                    f"small={s['small']:>3} broken={s['broken']:>3} missing={s['missing']:>2}"
+                )
+    finally:
+        if csv_file is not None:
+            csv_file.close()
 
     moved = grand_total["small"] + grand_total["broken"] + grand_total["missing"]
     print("\n" + "=" * 60)
     print(f"Total: {grand_total['total']} | OK: {grand_total['ok']} | Flagged: {moved}")
 
-    if csv_file is not None:
-        csv_file.close()
+    if csv_path is not None:
         print(f"CSV report: {csv_path}")
 
 

@@ -3,32 +3,30 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import torch
 from PIL import Image
-from torch.utils.data import Dataset
+from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
+
+from src.utils import IMAGE_EXTENSIONS
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
-VALID_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+VALID_EXT = IMAGE_EXTENSIONS - {".gif"}
 
 
 def get_train_transforms(image_size: int = 224) -> transforms.Compose:
-    # 200/sinif icin daha yumusak augmentation
     return transforms.Compose(
         [
-            # 256x185 crop'lu siniflar var -> scale (0.85,1.0) hepsini kapsar
-            # Ama daha agresif crop ile model detaydan çok şekle odaklanır
-            transforms.RandomResizedCrop(image_size, scale=(0.70, 1.0)),  # 0.7→0.85
+            transforms.RandomResizedCrop(image_size, scale=(0.70, 1.0)),
             transforms.RandomHorizontalFlip(p=0.5),
-            transforms.RandomRotation(10),  # 15→10
-            # RandomAffine KALDIRILDI (rotation zaten var, shear zararli)
+            transforms.RandomRotation(10),
             transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.3),
-            # RandomGrayscale KALDIRILDI (yemek rengi kritik)
             transforms.ToTensor(),
             transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
-            transforms.RandomErasing(p=0.15, scale=(0.02, 0.15)),  # 0.3→0.15
+            transforms.RandomErasing(p=0.15, scale=(0.02, 0.15)),
         ]
     )
 
@@ -77,10 +75,45 @@ class FoodDataset(Dataset):
         path, label = self.samples[idx]
         try:
             with Image.open(path) as img:
-                img = img.convert("RGB")
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                elif self.transform is None:
+                    # Force pixel decode before context closes
+                    img.load()
                 if self.transform:
-                    img = self.transform(img)
+                    return self.transform(img), label
                 return img, label
         except Exception:
-            # Bozuk: -1 label ile skip edilecek
+            # Broken image skipped via -1 label
             return torch.zeros(3, self.image_size, self.image_size), -1
+
+
+def create_split_loader(
+    data_dir: Path,
+    split: str,
+    class_to_idx: dict[str, int],
+    batch_size: int,
+    *,
+    is_train: bool = False,
+    num_workers: int = 1,
+    pin_memory: bool = False,
+    image_size: int = 224,
+    shuffle: bool | None = None,
+    drop_last: bool | None = None,
+) -> tuple[FoodDataset, DataLoader[Any]]:
+    """Build FoodDataset and configured DataLoader for a split."""
+    transform = get_train_transforms(image_size) if is_train else get_eval_transforms(image_size)
+    dataset = FoodDataset(data_dir, split, class_to_idx, transform, image_size=image_size)
+    persistent = num_workers > 0
+    prefetch = 2 if num_workers > 0 else None
+    loader: DataLoader[Any] = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=is_train if shuffle is None else shuffle,
+        drop_last=is_train if drop_last is None else drop_last,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        persistent_workers=persistent,
+        prefetch_factor=prefetch,
+    )
+    return dataset, loader

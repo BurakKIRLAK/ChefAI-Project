@@ -11,11 +11,25 @@ RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 BROKEN_DIR = DATA_DIR / "brokendata"
 EXTRA_DIR = DATA_DIR / "extradata"
-SUSPICIOUS_DIR = DATA_DIR / "suspicious"
 REPORT_DIR = DATA_DIR / "reports"
 MODELS_DIR = PROJECT_ROOT / "models"
 
 IMAGE_EXTENSIONS: set[str] = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+SPLITS: tuple[str, ...] = ("train", "val", "test")
+DEFAULT_SEED: int = 42
+DEFAULT_CHECKPOINT_PATH: Path = MODELS_DIR / "best_model.pt"
+
+
+def list_class_dirs(base_dir: Path, exclude: set[str] | None = None) -> list[Path]:
+    """Return sorted non-hidden class directories inside base_dir."""
+    if not base_dir.exists() or not base_dir.is_dir():
+        return []
+    ignored = exclude or set()
+    return sorted(
+        p
+        for p in base_dir.iterdir()
+        if p.is_dir() and not p.name.startswith((".", "_")) and p.name not in ignored
+    )
 
 
 def list_images(folder: Path) -> list[Path]:
@@ -44,15 +58,6 @@ def folder_size_bytes(folder: Path) -> int:
             except OSError:
                 pass
     return total
-
-
-def human_size(n: float) -> str:
-    """Format byte size into a human-readable unit."""
-    for unit in ["B", "KB", "MB", "GB"]:
-        if n < 1024:
-            return f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} TB"
 
 
 def human_mb(n_bytes: int) -> str:

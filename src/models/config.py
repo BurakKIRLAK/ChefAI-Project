@@ -5,7 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.utils import MODELS_DIR, PROCESSED_DIR, RAW_DIR
+from src.utils import (
+    DEFAULT_CHECKPOINT_PATH,
+    DEFAULT_SEED,
+    MODELS_DIR,
+    PROCESSED_DIR,
+    RAW_DIR,
+    list_class_dirs,
+)
+
+STAGING_DIR_NAMES: set[str] = {"removed", "removed_v1", "suspicious", "reports"}
 
 FALLBACK_CLASSES: list[str] = [
     "avokado_tost",
@@ -43,16 +52,7 @@ FALLBACK_CLASSES: list[str] = [
 
 def _discover_classes() -> list[str]:
     """Return sorted class names from data/raw/, fallback to default 30 classes."""
-    if not RAW_DIR.exists():
-        return sorted(FALLBACK_CLASSES)
-
-    classes = sorted(
-        p.name
-        for p in RAW_DIR.iterdir()
-        if p.is_dir()
-        and not p.name.startswith((".", "_"))
-        and p.name not in {"removed", "removed_v1", "suspicious", "reports"}
-    )
+    classes = [p.name for p in list_class_dirs(RAW_DIR, exclude=STAGING_DIR_NAMES)]
     return classes if classes else sorted(FALLBACK_CLASSES)
 
 
@@ -84,6 +84,7 @@ class TrainConfig:
     grad_accum_steps: int = 4  # efektif batch = 32
     learning_rate: float = 1e-3
     weight_decay: float = 1e-5
+    label_smoothing: float = 0.1
     early_stopping_patience: int = 12
 
     # Optimizations
@@ -91,7 +92,7 @@ class TrainConfig:
 
     # Paths
     output_dir: Path = MODELS_DIR
-    checkpoint_name: str = "best_model.pt"
+    checkpoint_name: str = DEFAULT_CHECKPOINT_PATH.name
 
     # MLflow
     mlflow_tracking_uri: str = "http://localhost:5000"
@@ -99,4 +100,8 @@ class TrainConfig:
     mlflow_run_name: str = ""
 
     # Seed
-    seed: int = 42
+    seed: int = DEFAULT_SEED
+
+    @property
+    def checkpoint_path(self) -> Path:
+        return self.output_dir / self.checkpoint_name

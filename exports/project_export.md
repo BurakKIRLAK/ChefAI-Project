@@ -2,7 +2,7 @@
 
 **Root:** `/home/eray/Masaüstü/MLOps_Project`
 
-**Files:** 62
+**Files:** 65
 
 ---
 
@@ -33,7 +33,9 @@
 - `src/__init__.py`
 - `src/api/.gitkeep`
 - `src/api/__init__.py`
+- `src/api/allergens.py`
 - `src/api/main.py`
+- `src/api/service.py`
 - `src/data/01_download.py`
 - `src/data/02_filter_broken.py`
 - `src/data/03_deduplicate.py`
@@ -53,6 +55,7 @@
 - `src/models/dataset.py`
 - `src/models/engine.py`
 - `src/models/model.py`
+- `src/models/trainer.py`
 - `src/utils.py`
 - `tests/.gitkeep`
 - `tests/__init__.py`
@@ -76,7 +79,7 @@
 - `src/models/__pycache__/dataset.cpython-312.pyc` (4.3 KB, content omitted)
 - `src/models/__pycache__/model.cpython-312.pyc` (1.6 KB, content omitted)
 - `data/` (2.4 GB, content omitted)
-- `exports/` (148.9 KB, content omitted)
+- `exports/` (164.9 KB, content omitted)
 - `mlruns/` (0.0 B, content omitted)
 - `models/` (94.5 MB, content omitted)
 - `monitoring/data/` (0.0 B, content omitted)
@@ -1407,7 +1410,7 @@ MIT License (see [LICENSE](LICENSE))
 
 ## `scripts/best_acc.py`
 
-Size: 1,876 bytes
+Size: 1,974 bytes
 
 ```python
 """
@@ -1423,16 +1426,18 @@ Kullanim:
 
 from __future__ import annotations
 
-from pathlib import Path
+from src.models.config import TrainConfig
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
-CHECKPOINT = Path("models/best_model.pt")
+CHECKPOINT = DEFAULT_CHECKPOINT_PATH
+CFG = TrainConfig()
 
 print("=== Local checkpoint (models/best_model.pt) ===")
 if CHECKPOINT.exists():
     try:
-        import torch
+        from src.models.model import load_checkpoint_dict
 
-        ckpt = torch.load(CHECKPOINT, map_location="cpu", weights_only=False)
+        ckpt = load_checkpoint_dict(CHECKPOINT, map_location="cpu")
         size_mb = CHECKPOINT.stat().st_size / 1024 / 1024
         acc = ckpt.get("val_acc", 0)
         epoch = ckpt.get("epoch", 0) + 1
@@ -1451,8 +1456,8 @@ print("=== MLflow top 5 runs ===")
 try:
     from mlflow.tracking import MlflowClient
 
-    client = MlflowClient("http://localhost:5000")
-    exp = client.get_experiment_by_name("chefai-food-classification")
+    client = MlflowClient(CFG.mlflow_tracking_uri)
+    exp = client.get_experiment_by_name(CFG.mlflow_experiment)
     if exp is None:
         print("  (experiment bulunamadi - henuz egitim yok)")
     else:
@@ -1647,31 +1652,16 @@ _(empty file)_
 
 ---
 
-## `src/api/main.py`
+## `src/api/allergens.py`
 
-Size: 7,496 bytes
+Size: 2,492 bytes
 
 ```python
-"""ChefAI - FastAPI serving (predict + allergy check + Prometheus)."""
+"""Allergen lookup and dish safety evaluation logic."""
 
 from __future__ import annotations
 
-import asyncio
-import io
-import os
-from contextlib import asynccontextmanager
-from pathlib import Path
-from typing import Any
-
-import torch
-from fastapi import FastAPI, File, HTTPException, UploadFile
-from PIL import Image
-from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import BaseModel
-
-from src.models.config import IDX_TO_CLASS, ModelConfig
-from src.models.dataset import get_eval_transforms
-from src.models.model import build_model
+from collections.abc import Mapping, Sequence
 
 ALLERGENS: dict[str, list[str]] = {
     "gluten": [
@@ -1740,47 +1730,103 @@ ALLERGENS: dict[str, list[str]] = {
     "findik": ["baklava", "kek", "kurabiye"],
 }
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_TR_ASCII_MAP = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
+
+
+def normalize_allergen_key(key: str) -> str:
+    """Normalize Turkish allergen input to ASCII lowercase."""
+    return key.translate(_TR_ASCII_MAP).strip().lower()
+
+
+def parse_allergens(raw_allergens: str) -> list[str]:
+    """Split comma-separated allergen query string."""
+    return [item.strip() for item in raw_allergens.split(",") if item.strip()]
+
+
+def evaluate_allergens(
+    dish_class: str,
+    user_allergens: Sequence[str],
+    allergen_map: Mapping[str, Sequence[str]] = ALLERGENS,
+) -> list[str]:
+    """Return allergen warnings for predicted dish class."""
+    warnings: list[str] = []
+    for raw_item in user_allergens:
+        norm_key = normalize_allergen_key(raw_item)
+        if norm_key not in allergen_map:
+            warnings.append(f"Alerjen '{raw_item}' izlenen alerjenler listesinde bulunmuyor")
+        elif dish_class in allergen_map[norm_key]:
+            warnings.append(f"'{dish_class}' {raw_item} icerebilir")
+    return warnings
+```
+
+---
+
+## `src/api/main.py`
+
+Size: 4,053 bytes
+
+```python
+"""ChefAI - FastAPI serving (predict + allergy check + Prometheus)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import torch
+from fastapi import FastAPI, File, UploadFile
+from PIL import Image
+from prometheus_fastapi_instrumentator import Instrumentator
+from pydantic import BaseModel
+
+from src.api.allergens import (
+    ALLERGENS,
+    evaluate_allergens,
+    normalize_allergen_key,
+    parse_allergens,
+)
+from src.api.service import (
+    MAX_UPLOAD_BYTES,
+    InferenceContext,
+    ModelLoadSpec,
+    decode_upload_image,
+    initialize_model,
+    predict_image,
+)
+from src.models.config import CLASSES, IDX_TO_CLASS, ModelConfig
+from src.models.dataset import get_eval_transforms
+from src.models.model import get_device
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
 MODEL: torch.nn.Module | None = None
-MODEL_PATH = os.getenv("MODEL_PATH", "models/best_model.pt")
-CFG = ModelConfig()
-IMAGE_SIZE = CFG.image_size
-DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+MODEL_PATH = os.getenv("MODEL_PATH", str(DEFAULT_CHECKPOINT_PATH))
+IMAGE_SIZE = ModelConfig().image_size
+DEVICE = get_device()
 TRANSFORM = get_eval_transforms(IMAGE_SIZE)
 IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Manage model lifecycle across FastAPI startup and shutdown."""
     global MODEL, IDX_TO_CLASS_ACTIVE
-    cfg = ModelConfig()
-    path = Path(MODEL_PATH)
-    ckpt: dict[str, Any] | None = None
-    num_classes = cfg.num_classes
-
-    if path.exists():
-        ckpt = torch.load(path, map_location=DEVICE, weights_only=False)
-        ckpt_classes = ckpt.get("classes")
-        if isinstance(ckpt_classes, list) and ckpt_classes:
-            IDX_TO_CLASS_ACTIVE = dict(enumerate(ckpt_classes))
-            num_classes = len(ckpt_classes)
-        else:
-            IDX_TO_CLASS_ACTIVE = dict(IDX_TO_CLASS)
-            num_classes = int(ckpt.get("num_classes", cfg.num_classes))
-
-    model = build_model(
-        model_name=cfg.model_name,
-        num_classes=num_classes,
-        pretrained=False,
-        dropout=cfg.dropout,
+    spec = ModelLoadSpec(
+        model_path=Path(MODEL_PATH),
+        cfg=ModelConfig(),
+        fallback_classes=CLASSES,
+        device=DEVICE,
     )
-    if ckpt is not None:
-        model.load_state_dict(ckpt["model_state"])
-        print(f"[chefai-api] Model loaded: {path} (val_acc={ckpt.get('val_acc', '?')})")
+    model, idx_to_class, val_acc = initialize_model(spec)
+    MODEL = model
+    IDX_TO_CLASS_ACTIVE = idx_to_class
+    if val_acc is not None:
+        print(f"[chefai-api] Model loaded: {spec.model_path} (val_acc={val_acc})")
     else:
-        print(f"[chefai-api] WARNING: {path} missing, using random weights")
-    MODEL = model.to(DEVICE).eval()
+        print(f"[chefai-api] WARNING: {spec.model_path} missing, using random weights")
     yield
     MODEL = None
 
@@ -1789,16 +1835,17 @@ app = FastAPI(title="ChefAI", version="1.0.0", lifespan=lifespan)
 Instrumentator().instrument(app).expose(app)
 
 
-# -------------------------------------------------------------------
-# Schemas
-# -------------------------------------------------------------------
 class Prediction(BaseModel):
+    """Prediction response schema."""
+
     class_name: str
     confidence: float
-    top5: list[dict]
+    top5: list[dict[str, Any]]
 
 
 class AllergyCheck(BaseModel):
+    """Allergy check response schema."""
+
     class_name: str
     confidence: float
     allergens: list[str]
@@ -1806,64 +1853,31 @@ class AllergyCheck(BaseModel):
     safe: bool
 
 
-# -------------------------------------------------------------------
-# Helpers
-# -------------------------------------------------------------------
 async def _load_image(file: UploadFile) -> Image.Image:
-    if file.content_type and not file.content_type.startswith("image/"):
-        raise HTTPException(400, "Gecersiz dosya turu (image/* bekleniyor)")
-    data = await file.read(MAX_UPLOAD_BYTES + 1)
-    if not data:
-        raise HTTPException(400, "Bos dosya")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(413, "Dosya boyutu cok buyuk (maksimum 10 MB)")
-    try:
-        return Image.open(io.BytesIO(data)).convert("RGB")
-    except Exception as e:
-        raise HTTPException(400, f"Gorsel acilamadi: {e}") from e
+    return await decode_upload_image(file, max_bytes=MAX_UPLOAD_BYTES)
 
 
-@torch.no_grad()
 def _predict(img: Image.Image) -> Prediction:
-    if MODEL is None:
-        raise HTTPException(503, "Model yuklu degil")
-
-    if not isinstance(img, Image.Image):
-        raise HTTPException(
-            400,
-            f"Beklenen PIL Image, alinan: {type(img).__name__}",
-        )
-
-    transformed = TRANSFORM(img)
-    if not isinstance(transformed, torch.Tensor):
-        raise HTTPException(
-            500,
-            f"TRANSFORM tensor dondurmedi: {type(transformed).__name__}",
-        )
-    if transformed.dim() != 3:
-        raise HTTPException(
-            500,
-            f"Beklenen (C,H,W), alinan: {tuple(transformed.shape)}",
-        )
-
-    tensor = transformed.unsqueeze(0).to(DEVICE)
-    probs = MODEL(tensor).softmax(dim=1)[0]
-    top_k = min(5, int(probs.numel()))
-    top5_probs, top5_idx = probs.topk(top_k)
-    top5: list[dict[str, Any]] = [
-        {"class_name": IDX_TO_CLASS_ACTIVE[int(i)], "confidence": float(p)}
-        for p, i in zip(top5_probs, top5_idx, strict=False)
-    ]
-    best_class = IDX_TO_CLASS_ACTIVE[int(top5_idx[0])]
-    best_conf = float(top5_probs[0])
-    return Prediction(class_name=best_class, confidence=best_conf, top5=top5)
+    ctx = InferenceContext(
+        idx_to_class=IDX_TO_CLASS_ACTIVE,
+        transform=TRANSFORM,
+        device=DEVICE,
+    )
+    result = predict_image(img, MODEL, ctx)
+    return Prediction(
+        class_name=result.class_name,
+        confidence=result.confidence,
+        top5=result.top5,
+    )
 
 
-# -------------------------------------------------------------------
-# Endpoints
-# -------------------------------------------------------------------
+def _normalize_allergen_key(key: str) -> str:
+    return normalize_allergen_key(key)
+
+
 @app.get("/health")
-async def health():
+async def health() -> dict[str, Any]:
+    """Return service and model readiness status."""
     return {
         "status": "ok",
         "model_loaded": MODEL is not None,
@@ -1873,32 +1887,19 @@ async def health():
 
 
 @app.post("/predict", response_model=Prediction)
-async def predict(file: UploadFile = File(...)):
+async def predict(file: UploadFile = File(...)) -> Prediction:
+    """Predict food class and top-5 probabilities from image."""
     img = await _load_image(file)
-    # CPU/GPU-bound islemi event loop'u bloklamadan thread'e devret
     return await asyncio.to_thread(_predict, img)
 
 
-def _normalize_allergen_key(key: str) -> str:
-    tr_map = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
-    return key.translate(tr_map).strip().lower()
-
-
 @app.post("/check-allergy", response_model=AllergyCheck)
-async def check_allergy(file: UploadFile = File(...), allergens: str = ""):
-    """allergens: 'gluten,sut' gibi virgulle ayrilmis liste"""
+async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> AllergyCheck:
+    """Predict dish and check against comma-separated allergens."""
     img = await _load_image(file)
     pred = await asyncio.to_thread(_predict, img)
-    user_allergens = [a.strip() for a in allergens.split(",") if a.strip()]
-
-    warnings: list[str] = []
-    for raw_a in user_allergens:
-        norm_a = _normalize_allergen_key(raw_a)
-        if norm_a not in ALLERGENS:
-            warnings.append(f"Alerjen '{raw_a}' izlenen alerjenler listesinde bulunmuyor")
-        elif pred.class_name in ALLERGENS[norm_a]:
-            warnings.append(f"'{pred.class_name}' {raw_a} icerebilir")
-
+    user_allergens = parse_allergens(allergens)
+    warnings = evaluate_allergens(pred.class_name, user_allergens, allergen_map=ALLERGENS)
     return AllergyCheck(
         class_name=pred.class_name,
         confidence=pred.confidence,
@@ -1910,9 +1911,149 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = ""):
 
 ---
 
+## `src/api/service.py`
+
+Size: 3,976 bytes
+
+```python
+"""Image validation, model loading, and inference services."""
+
+from __future__ import annotations
+
+import asyncio
+import io
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn as nn
+from fastapi import HTTPException, UploadFile
+from PIL import Image
+
+from src.models.config import ModelConfig
+from src.models.model import build_model, load_model_from_checkpoint
+
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class PredictionResult:
+    """Structured inference output."""
+
+    class_name: str
+    confidence: float
+    top5: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class InferenceContext:
+    """Injected inference dependencies."""
+
+    idx_to_class: Mapping[int, str]
+    transform: Callable[[Image.Image], Any]
+    device: torch.device
+
+
+@dataclass(frozen=True)
+class ModelLoadSpec:
+    """Parameters for loading or initializing model."""
+
+    model_path: Path
+    cfg: ModelConfig
+    fallback_classes: list[str]
+    device: torch.device
+
+
+def _decode_rgb_bytes(data: bytes) -> Image.Image:
+    img = Image.open(io.BytesIO(data))
+    if img.mode != "RGB":
+        return img.convert("RGB")
+    # Force full pixel decode to catch corrupt uploads early
+    img.load()
+    return img
+
+
+async def decode_upload_image(
+    file: UploadFile,
+    max_bytes: int = MAX_UPLOAD_BYTES,
+) -> Image.Image:
+    """Validate uploaded file and decode RGB image."""
+    if file.content_type and not file.content_type.startswith("image/"):
+        raise HTTPException(400, "Gecersiz dosya turu (image/* bekleniyor)")
+
+    data = await file.read(max_bytes + 1)
+    if not data:
+        raise HTTPException(400, "Bos dosya")
+    if len(data) > max_bytes:
+        raise HTTPException(413, "Dosya boyutu cok buyuk (maksimum 10 MB)")
+
+    try:
+        return await asyncio.to_thread(_decode_rgb_bytes, data)
+    except Exception as e:
+        raise HTTPException(400, f"Gorsel acilamadi: {e}") from e
+
+
+@torch.inference_mode()
+def predict_image(
+    img: Image.Image,
+    model: Callable[[torch.Tensor], torch.Tensor] | None,
+    ctx: InferenceContext,
+) -> PredictionResult:
+    """Run forward pass and return top-5 probabilities."""
+    if model is None:
+        raise HTTPException(503, "Model yuklu degil")
+    if not isinstance(img, Image.Image):
+        raise HTTPException(400, f"Beklenen PIL Image, alinan: {type(img).__name__}")
+
+    transformed = ctx.transform(img)
+    if not isinstance(transformed, torch.Tensor):
+        raise HTTPException(500, f"TRANSFORM tensor dondurmedi: {type(transformed).__name__}")
+    if transformed.dim() != 3:
+        raise HTTPException(500, f"Beklenen (C,H,W), alinan: {tuple(transformed.shape)}")
+
+    tensor = transformed.unsqueeze(0).to(ctx.device)
+    probs = model(tensor).softmax(dim=1)[0]
+    top_k = min(5, int(probs.numel()))
+    top5_probs, top5_idx = probs.topk(top_k)
+
+    top5: list[dict[str, Any]] = [
+        {"class_name": ctx.idx_to_class[int(i)], "confidence": float(p)}
+        for p, i in zip(top5_probs, top5_idx, strict=False)
+    ]
+    return PredictionResult(
+        class_name=ctx.idx_to_class[int(top5_idx[0])],
+        confidence=float(top5_probs[0]),
+        top5=top5,
+    )
+
+
+def initialize_model(spec: ModelLoadSpec) -> tuple[nn.Module, dict[int, str], str | None]:
+    """Load checkpoint if present, otherwise initialize random weights."""
+    if spec.model_path.exists():
+        model, classes, ckpt = load_model_from_checkpoint(
+            spec.model_path,
+            spec.cfg,
+            spec.fallback_classes,
+            spec.device,
+        )
+        return model, dict(enumerate(classes)), str(ckpt.get("val_acc", "?"))
+
+    model = build_model(
+        model_name=spec.cfg.model_name,
+        num_classes=spec.cfg.num_classes,
+        pretrained=False,
+        dropout=spec.cfg.dropout,
+    )
+    return model.to(spec.device).eval(), dict(enumerate(spec.fallback_classes)), None
+```
+
+---
+
 ## `src/data/01_download.py`
 
-Size: 26,788 bytes
+Size: 26,721 bytes
 
 ```python
 """Download class images up to the target count using icrawler engines.
@@ -2632,7 +2773,7 @@ def download_google(folder: Path, query: str, count: int, offset: int, date_filt
         print(f"    Google ERROR: {e}")
 
 
-def download_bing(folder: Path, query: str, count: int, offset: int, date_filter=None):
+def download_bing(folder: Path, query: str, count: int, offset: int):
     try:
         crawler = BingImageCrawler(
             feeder_threads=1,
@@ -2645,7 +2786,7 @@ def download_bing(folder: Path, query: str, count: int, offset: int, date_filter
         print(f"    Bing ERROR: {e}")
 
 
-def download_baidu(folder: Path, query: str, count: int, offset: int, date_filter=None):
+def download_baidu(folder: Path, query: str, count: int, offset: int):
     try:
         crawler = BaiduImageCrawler(
             feeder_threads=1,
@@ -2658,7 +2799,7 @@ def download_baidu(folder: Path, query: str, count: int, offset: int, date_filte
         print(f"    Baidu ERROR: {e}")
 
 
-def download_flickr(folder: Path, query: str, count: int, offset: int, date_filter=None):
+def download_flickr(folder: Path, query: str, count: int, offset: int):
     try:
         crawler = FlickrImageCrawler(
             feeder_threads=1,
@@ -2763,7 +2904,7 @@ def main():
     print(f"{'Class':<25} {'Current':>8} {'Target':>8} {'Status':>10}")
     print("-" * 60)
 
-    plan = []
+    plan: list[str] = []
 
     for class_name in target_list:
         if class_name not in FOODS:
@@ -2781,7 +2922,7 @@ def main():
             continue
 
         print(f"{class_name:<25} {current:>8} {TARGET_COUNT:>8} {'MISSING':>10}")
-        plan.append((class_name, current))
+        plan.append(class_name)
 
     print("-" * 60)
     print(f"Classes to download: {len(plan)}")
@@ -2795,7 +2936,7 @@ def main():
         print("Cancelled.")
         return
 
-    for class_name, start_count in plan:
+    for class_name in plan:
         folder = OUTPUT_DIR / class_name
         before = count_images(folder)
         offset = max_index(folder) + 1
@@ -2819,7 +2960,7 @@ if __name__ == "__main__":
 
 ## `src/data/02_filter_broken.py`
 
-Size: 5,537 bytes
+Size: 5,631 bytes
 
 ```python
 """Detect and permanently delete corrupted or undersized (<200x200) images.
@@ -2840,16 +2981,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image
 from tqdm import tqdm
 
-from src.utils import RAW_DIR, REPORT_DIR, list_images
+from src.utils import RAW_DIR, REPORT_DIR, list_class_dirs, list_images
 
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL.TiffImagePlugin")
 
 MIN_SIZE = 200
 DEFAULT_WORKERS = 4
+_EXIF_ORIENTATION_TAG = 0x0112
+_EXIF_SWAP_ORIENTATIONS = {5, 6, 7, 8}
 
 
 def check_single_image(task: tuple[str, bool]) -> tuple[str, str, int, int, str]:
@@ -2865,9 +3008,9 @@ def check_single_image(task: tuple[str, bool]) -> tuple[str, str, int, int, str]
         with Image.open(path) as img:
             w, h = img.size
             try:
-                transposed = ImageOps.exif_transpose(img)
-                if transposed is not None:
-                    w, h = transposed.size
+                # Inspect EXIF tag only to avoid full pixel decode
+                if img.getexif().get(_EXIF_ORIENTATION_TAG) in _EXIF_SWAP_ORIENTATIONS:
+                    w, h = h, w
             except Exception:
                 pass
 
@@ -2957,7 +3100,7 @@ def main() -> None:
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow(["class", "filename", "status", "width", "height", "reason"])
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Classes: {len(classes)}")
     print(f"Mode   : {'DRY RUN' if args.dry_run else 'DELETE'} | Quick: {args.quick}\n")
 
@@ -2989,7 +3132,7 @@ if __name__ == "__main__":
 
 ## `src/data/03_deduplicate.py`
 
-Size: 2,339 bytes
+Size: 2,394 bytes
 
 ```python
 """Remove exact pixel-level duplicate images inside each raw class using MD5 hashes.
@@ -3008,7 +3151,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from src.utils import RAW_DIR, list_images
+from src.utils import RAW_DIR, list_class_dirs, list_images
 
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 
@@ -3023,7 +3166,8 @@ def clean_class(folder: Path, dry_run: bool) -> dict[str, int]:
     for img_path in images:
         try:
             with Image.open(img_path) as img:
-                digest = hashlib.md5(img.convert("RGB").tobytes()).hexdigest()
+                rgb_img = img if img.mode == "RGB" else img.convert("RGB")
+                digest = hashlib.md5(rgb_img.tobytes()).hexdigest()
 
             if digest in seen:
                 if not dry_run:
@@ -3048,7 +3192,7 @@ def main() -> None:
         print(f"ERROR: {RAW_DIR} does not exist.")
         return
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Mode: {'DRY RUN' if args.dry_run else 'DELETE'} | Classes: {len(classes)}\n")
     print(f"{'Class':<25} {'Before':>6} {'After':>6} {'Dup':>5} {'Err':>5}")
     print("-" * 55)
@@ -3078,7 +3222,7 @@ if __name__ == "__main__":
 
 ## `src/data/04_trim.py`
 
-Size: 2,292 bytes
+Size: 2,295 bytes
 
 ```python
 """Move excess images beyond target per class from data/raw/ to data/extradata/.
@@ -3094,10 +3238,9 @@ import argparse
 import random
 from pathlib import Path
 
-from src.utils import EXTRA_DIR, RAW_DIR, list_images, safe_move
+from src.utils import DEFAULT_SEED, EXTRA_DIR, RAW_DIR, list_class_dirs, list_images, safe_move
 
 DEFAULT_TARGET = 200
-SEED = 42
 
 
 def trim_class(class_dir: Path, target_count: int, dry_run: bool) -> dict[str, int]:
@@ -3107,7 +3250,7 @@ def trim_class(class_dir: Path, target_count: int, dry_run: bool) -> dict[str, i
     if len(images) <= target_count:
         return stats
 
-    rng = random.Random(SEED)
+    rng = random.Random(DEFAULT_SEED)
     rng.shuffle(images)
 
     excess = images[target_count:]
@@ -3137,7 +3280,7 @@ def main() -> None:
         print(f"ERROR: {RAW_DIR} does not exist.")
         return
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Target: {args.target}/class | Mode: {'DRY RUN' if args.dry_run else 'MOVE'}\n")
     print(f"{'Class':<25} {'Before':>6} {'After':>6} {'Moved':>8}")
     print("-" * 55)
@@ -3161,7 +3304,7 @@ if __name__ == "__main__":
 
 ## `src/data/06_split.py`
 
-Size: 2,489 bytes
+Size: 2,492 bytes
 
 ```python
 """Split data/raw/ classes into data/processed/{train,val,test}/ (25/25/50).
@@ -3177,18 +3320,17 @@ import random
 import shutil
 from pathlib import Path
 
-from src.utils import PROCESSED_DIR, RAW_DIR, list_images, safe_copy
+from src.utils import DEFAULT_SEED, PROCESSED_DIR, RAW_DIR, list_class_dirs, list_images, safe_copy
 
 TRAIN_RATIO = 0.25
 VAL_RATIO = 0.25
 TEST_RATIO = 0.50
-SEED = 42
 
 
 def split_class(class_dir: Path) -> dict[str, int]:
     """Deterministically copy class images into train, val, and test splits."""
     images = list_images(class_dir)
-    rng = random.Random(SEED)
+    rng = random.Random(DEFAULT_SEED)
     rng.shuffle(images)
 
     n = len(images)
@@ -3228,7 +3370,7 @@ def main() -> None:
         shutil.rmtree(PROCESSED_DIR)
 
     PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Ratios: train={TRAIN_RATIO}, val={VAL_RATIO}, test={TEST_RATIO} | Classes: {len(classes)}\n")
     print(f"{'Class':<25} {'Total':>7} {'Train':>7} {'Val':>6} {'Test':>6}")
     print("-" * 60)
@@ -3257,7 +3399,7 @@ if __name__ == "__main__":
 
 ## `src/data/07_renumber.py`
 
-Size: 3,908 bytes
+Size: 3,864 bytes
 
 ```python
 """Sequentially renumber class images as 000001, 000002, ...
@@ -3274,9 +3416,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from src.utils import PROCESSED_DIR, RAW_DIR, count_images, list_images
-
-ALL_SPLITS = ["train", "val", "test"]
+from src.utils import PROCESSED_DIR, RAW_DIR, SPLITS, count_images, list_class_dirs, list_images
 
 
 def renumber_class(
@@ -3330,7 +3470,7 @@ def renumber_dir(base_dir: Path, dry_run: bool) -> int:
         print(f"  ({base_dir.name}/ missing, skipped)")
         return 0
 
-    classes = sorted(p for p in base_dir.iterdir() if p.is_dir())
+    classes = list_class_dirs(base_dir)
     if not classes:
         print("  (empty)")
         return 0
@@ -3367,7 +3507,7 @@ def main() -> None:
 
     if do_processed:
         splits = [s.strip() for s in args.splits.split(",") if s.strip()]
-        invalid = [s for s in splits if s not in ALL_SPLITS]
+        invalid = [s for s in splits if s not in SPLITS]
         if invalid:
             print(f"ERROR: invalid splits: {invalid}")
             return
@@ -3388,7 +3528,7 @@ if __name__ == "__main__":
 
 ## `src/data/10_status.py`
 
-Size: 3,876 bytes
+Size: 3,813 bytes
 
 ```python
 """Report image counts and disk usage across all data/ subdirectories.
@@ -3405,9 +3545,11 @@ from src.utils import (
     PROCESSED_DIR,
     PROJECT_ROOT,
     RAW_DIR,
+    SPLITS,
     count_images,
     folder_size_bytes,
     human_mb,
+    list_class_dirs,
 )
 
 
@@ -3420,7 +3562,7 @@ def report_raw() -> tuple[int, int]:
         print(f"  {RAW_DIR} missing!")
         return 0, 0
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     if not classes:
         print("  (empty)")
         return 0, 0
@@ -3455,12 +3597,12 @@ def report_split() -> tuple[int, int]:
     print("-" * 40)
 
     total_count = total_size = 0
-    for split in ["train", "val", "test"]:
+    for split in SPLITS:
         split_dir = PROCESSED_DIR / split
         if not split_dir.exists():
             print(f"{split:<10} {'-':>7} {'0':>8} {'-':>12}")
             continue
-        classes = sorted(p for p in split_dir.iterdir() if p.is_dir())
+        classes = list_class_dirs(split_dir)
         n = sum(count_images(c) for c in classes)
         s = folder_size_bytes(split_dir)
         total_count += n
@@ -3487,7 +3629,7 @@ def report_other() -> dict[str, tuple[int, int]]:
             print(f"{name:<25} {'MISSING':>8} {'-':>12}")
             results[name] = (0, 0)
             continue
-        classes = sorted(p for p in path.iterdir() if p.is_dir())
+        classes = list_class_dirs(path)
         n = sum(count_images(c) for c in classes)
         s = folder_size_bytes(path)
         results[name] = (n, s)
@@ -3529,7 +3671,7 @@ if __name__ == "__main__":
 
 ## `src/data/11_manage.py`
 
-Size: 6,390 bytes
+Size: 6,292 bytes
 
 ```python
 """Maintenance CLI for restoring extradata images or clearing staging folders.
@@ -3553,15 +3695,16 @@ from src.utils import (
     EXTRA_DIR,
     PROCESSED_DIR,
     RAW_DIR,
+    SPLITS,
     count_images,
     folder_size_bytes,
     human_mb,
+    list_class_dirs,
     list_images,
     safe_copy,
     safe_move,
 )
 
-ALL_SPLITS = ["train", "val", "test"]
 RESTORE_TARGETS = {
     "extra": EXTRA_DIR,
 }
@@ -3577,7 +3720,7 @@ def restore_to_raw(source_dir: Path, dry_run: bool) -> None:
         print(f"{source_dir.name}/ does not exist.")
         return
 
-    class_dirs = sorted(p for p in source_dir.iterdir() if p.is_dir())
+    class_dirs = list_class_dirs(source_dir)
     if not class_dirs:
         print(f"{source_dir.name}/ is empty.")
         return
@@ -3620,7 +3763,7 @@ def clear_broken(hard: bool, yes: bool, dry_run: bool) -> None:
         print("brokendata/ does not exist.")
         return
 
-    classes = sorted(p for p in BROKEN_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(BROKEN_DIR)
     total_count = sum(count_images(c) for c in classes)
     total_size = folder_size_bytes(BROKEN_DIR)
 
@@ -3660,11 +3803,11 @@ def clear_processed(yes: bool, dry_run: bool, merge: bool, move: bool) -> None:
     if merge:
         print(f"Merge mode: {'MOVE' if move else 'COPY'} processed -> raw")
         counts = {"files": 0, "done": 0}
-        for split in ALL_SPLITS:
+        for split in SPLITS:
             split_dir = PROCESSED_DIR / split
             if not split_dir.exists():
                 continue
-            for class_dir in sorted(p for p in split_dir.iterdir() if p.is_dir()):
+            for class_dir in list_class_dirs(split_dir):
                 for img_path in list_images(class_dir):
                     counts["files"] += 1
                     if dry_run:
@@ -3677,10 +3820,10 @@ def clear_processed(yes: bool, dry_run: bool, merge: bool, move: bool) -> None:
 
     total_size = folder_size_bytes(PROCESSED_DIR)
     print(f"Target: {PROCESSED_DIR} ({human_mb(total_size)})")
-    for split in ALL_SPLITS:
+    for split in SPLITS:
         sd = PROCESSED_DIR / split
         if sd.exists():
-            n = sum(count_images(c) for c in sd.iterdir() if c.is_dir())
+            n = sum(count_images(c) for c in list_class_dirs(sd))
             print(f"  {split:<6}: {n:>5} images")
 
     if dry_run:
@@ -3753,10 +3896,10 @@ _(empty file)_
 
 ## `src/models/20_train.py`
 
-Size: 12,882 bytes
+Size: 3,906 bytes
 
 ```python
-"""ChefAI model training script with MLflow tracking, AMP, EMA, and SWA.
+"""ChefAI model training CLI entrypoint.
 
 Usage:
     poetry run python -m src.models.20_train --epochs 50 --batch-size 8
@@ -3765,32 +3908,27 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import time
 import warnings
+from collections.abc import Sequence
 
-import mlflow
-import mlflow.pytorch
 import torch
-import torch.nn as nn
-from torch.amp import GradScaler
-from torch.optim import AdamW
-from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, LRScheduler, SequentialLR
-from torch.optim.swa_utils import AveragedModel, update_bn
-from torch.utils.data import DataLoader
 
 from src.models.config import CLASS_TO_IDX, CLASSES, ModelConfig, TrainConfig
-from src.models.dataset import FoodDataset, get_eval_transforms, get_train_transforms
-from src.models.engine import evaluate, set_seed, train_one_epoch
-from src.models.model import build_model
+from src.models.dataset import create_split_loader
+from src.models.engine import set_seed
+from src.models.model import get_device
+from src.models.trainer import (
+    ExperimentTracker,
+    MlflowTracker,
+    NullTracker,
+    TrainingContext,
+    TrainOptions,
+    run_training,
+)
 
 
-def main() -> None:
-    warnings.filterwarnings(
-        "ignore",
-        message=r".*epoch parameter.*scheduler\.step.*",
-        category=UserWarning,
-    )
-
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Parse training CLI arguments."""
     parser = argparse.ArgumentParser(description="Train ChefAI classification model.")
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
@@ -3804,300 +3942,91 @@ def main() -> None:
         default=3,
         help="Freeze backbone for initial N epochs (0 disables)",
     )
-    args = parser.parse_args()
+    return parser.parse_args(argv)
 
-    cfg = TrainConfig()
-    model_cfg = ModelConfig()
+
+def apply_cli_overrides(cfg: TrainConfig, args: argparse.Namespace) -> TrainOptions:
+    """Apply CLI overrides onto TrainConfig and return TrainOptions."""
     if args.epochs:
         cfg.epochs = args.epochs
     if args.batch_size:
         cfg.batch_size = args.batch_size
     if args.lr:
         cfg.learning_rate = args.lr
+    return TrainOptions(
+        use_mixup=not args.no_mixup,
+        use_ema=not args.no_ema,
+        freeze_epochs=int(args.freeze_epochs),
+    )
 
-    use_mixup = not args.no_mixup
-    use_ema = not args.no_ema
+
+def main() -> None:
+    """Configure environment, loaders, tracker, and run training."""
+    warnings.filterwarnings(
+        "ignore",
+        message=r".*epoch parameter.*scheduler\.step.*",
+        category=UserWarning,
+    )
+
+    args = parse_args()
+    cfg = TrainConfig()
+    model_cfg = ModelConfig()
+    options = apply_cli_overrides(cfg, args)
 
     set_seed(cfg.seed)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
     print(f"Device: {device}")
     if device.type == "cuda":
         print(f"GPU   : {torch.cuda.get_device_name(0)}")
         print(f"VRAM  : {torch.cuda.get_device_properties(0).total_memory / 1024**3:.2f} GB")
     print(f"Model : {model_cfg.model_name}")
-    print(f"MixUp : {'ON' if use_mixup else 'OFF'} | EMA: {'ON' if use_ema else 'OFF'}")
-
-    train_ds = FoodDataset(cfg.data_dir, "train", CLASS_TO_IDX, get_train_transforms())
-    val_ds = FoodDataset(cfg.data_dir, "val", CLASS_TO_IDX, get_eval_transforms())
-
-    persistent = cfg.num_workers > 0
-    prefetch = 2 if cfg.num_workers > 0 else None
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=cfg.batch_size,
-        shuffle=True,
-        drop_last=True,
-        num_workers=cfg.num_workers,
-        pin_memory=cfg.pin_memory,
-        persistent_workers=persistent,
-        prefetch_factor=prefetch,
+    print(
+        f"MixUp : {'ON' if options.use_mixup else 'OFF'} | "
+        f"EMA: {'ON' if options.use_ema else 'OFF'}"
     )
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=cfg.batch_size,
-        shuffle=False,
+
+    train_ds, train_loader = create_split_loader(
+        cfg.data_dir,
+        "train",
+        CLASS_TO_IDX,
+        cfg.batch_size,
+        is_train=True,
         num_workers=cfg.num_workers,
         pin_memory=cfg.pin_memory,
-        persistent_workers=persistent,
-        prefetch_factor=prefetch,
+        image_size=model_cfg.image_size,
+    )
+    val_ds, val_loader = create_split_loader(
+        cfg.data_dir,
+        "val",
+        CLASS_TO_IDX,
+        cfg.batch_size,
+        is_train=False,
+        num_workers=cfg.num_workers,
+        pin_memory=cfg.pin_memory,
+        image_size=model_cfg.image_size,
     )
     print(f"Train: {len(train_ds)} | Val: {len(val_ds)} | workers={cfg.num_workers}")
 
-    model = build_model(
-        model_name=model_cfg.model_name,
-        num_classes=model_cfg.num_classes,
-        pretrained=model_cfg.pretrained,
-        dropout=model_cfg.dropout,
-    ).to(device)
-
-    ema_model: nn.Module | None = None
-    if use_ema:
-        ema_model = build_model(
-            model_name=model_cfg.model_name,
-            num_classes=model_cfg.num_classes,
-            pretrained=False,
-            dropout=model_cfg.dropout,
-        ).to(device)
-        ema_model.load_state_dict(model.state_dict())
-        for p in ema_model.parameters():
-            p.requires_grad = False
-
-    criterion = nn.CrossEntropyLoss(label_smoothing=0.1)
-    optimizer = AdamW(model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay)
-    scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
-
-    freeze_epochs = int(args.freeze_epochs)
-    if freeze_epochs > 0:
-        try:
-            head = model.get_classifier()  # type: ignore[operator]
-            head_param_ids = {id(p) for p in head.parameters()}
-        except AttributeError:
-            prefixes = ("classifier", "head", "fc")
-            head_param_ids = {id(p) for n, p in model.named_parameters() if n.startswith(prefixes)}
-
-        frozen = trainable = 0
-        for _, p in model.named_parameters():
-            if id(p) in head_param_ids:
-                p.requires_grad = True
-                trainable += 1
-            else:
-                p.requires_grad = False
-                frozen += 1
-        print(f"Backbone frozen: {frozen} params, {trainable} head params ({freeze_epochs} epochs)")
-
-    scheduler: LRScheduler
-    if freeze_epochs > 0:
-        scheduler = CosineAnnealingLR(optimizer, T_max=max(cfg.epochs, 1))
-        print(f"LR schedule: Cosine (T_max={cfg.epochs})")
-    else:
-        warmup_epochs = max(1, min(2, cfg.epochs // 10))
-        warmup_sched = LinearLR(optimizer, start_factor=0.5, total_iters=warmup_epochs)
-        cosine_sched = CosineAnnealingLR(optimizer, T_max=max(cfg.epochs - warmup_epochs, 1))
-        scheduler = SequentialLR(
-            optimizer,
-            schedulers=[warmup_sched, cosine_sched],
-            milestones=[warmup_epochs],
+    tracker: ExperimentTracker = (
+        NullTracker()
+        if args.no_mlflow
+        else MlflowTracker(
+            tracking_uri=cfg.mlflow_tracking_uri,
+            experiment=cfg.mlflow_experiment,
+            run_name=cfg.mlflow_run_name,
         )
-        print(f"LR schedule: Warmup({warmup_epochs}) + Cosine")
-
-    if not args.no_mlflow:
-        mlflow.set_tracking_uri(cfg.mlflow_tracking_uri)
-        mlflow.set_experiment(cfg.mlflow_experiment)
-        mlflow.start_run(run_name=cfg.mlflow_run_name or None)
-        mlflow.log_params(
-            {
-                "epochs": cfg.epochs,
-                "batch_size": cfg.batch_size,
-                "grad_accum_steps": cfg.grad_accum_steps,
-                "learning_rate": cfg.learning_rate,
-                "weight_decay": cfg.weight_decay,
-                "model": model_cfg.model_name,
-                "mixed_precision": cfg.mixed_precision,
-                "num_classes": model_cfg.num_classes,
-                "label_smoothing": 0.1,
-                "mixup": use_mixup,
-                "ema": use_ema,
-                "freeze_epochs": freeze_epochs,
-            }
-        )
-
-    best_val_acc = 0.0
-    best_train_acc = 0.0
-    patience_counter = 0
-    global_step = 0
-    cfg.output_dir.mkdir(parents=True, exist_ok=True)
-    best_path = cfg.output_dir / cfg.checkpoint_name
-
-    swa_start = cfg.epochs - 10
-    swa_model: AveragedModel | None = None
-
-    for epoch in range(cfg.epochs):
-        if freeze_epochs > 0 and epoch == freeze_epochs:
-            for p in model.parameters():
-                p.requires_grad = True
-            try:
-                head_params = list(model.get_classifier().parameters())  # type: ignore[operator]
-                head_ids = {id(p) for p in head_params}
-            except AttributeError:
-                head_params = [p for n, p in model.named_parameters() if n.startswith("classifier")]
-                head_ids = {id(p) for p in head_params}
-            backbone_params = [p for p in model.parameters() if id(p) not in head_ids]
-
-            optimizer = AdamW(
-                [
-                    {"params": backbone_params, "lr": cfg.learning_rate * 0.1},
-                    {"params": head_params, "lr": cfg.learning_rate},
-                ],
-                weight_decay=cfg.weight_decay,
-            )
-            scheduler = CosineAnnealingLR(optimizer, T_max=max(cfg.epochs - epoch, 1))
-
-            bn_frozen = 0
-            for module in model.modules():
-                if isinstance(module, nn.BatchNorm1d | nn.BatchNorm2d):
-                    module.eval()
-                    module.momentum = 0.0
-                    bn_frozen += 1
-            print(
-                f"Backbone unfrozen (epoch {epoch + 1}): "
-                f"backbone_lr={cfg.learning_rate * 0.1:.1e}, "
-                f"head_lr={cfg.learning_rate:.1e}, bn_frozen={bn_frozen}"
-            )
-
-        t0 = time.time()
-        train_loss, train_acc, global_step = train_one_epoch(
-            model,
-            train_loader,
-            criterion,
-            optimizer,
-            scaler,
-            device,
-            cfg.grad_accum_steps,
-            use_mixup=use_mixup,
-            ema_model=ema_model if use_ema else None,
-            global_step=global_step,
-            backbone_frozen=(freeze_epochs > 0 and epoch < freeze_epochs),
-        )
-
-        val_model = ema_model if (use_ema and ema_model is not None) else model
-        val_loss, val_acc = evaluate(val_model, val_loader, criterion, device)
-        scheduler.step()
-        elapsed = time.time() - t0
-        lr = float(optimizer.param_groups[0]["lr"])
-
-        print(
-            f"Epoch {epoch + 1:02d}/{cfg.epochs} | "
-            f"train_loss={train_loss:.4f} train_acc={train_acc:.4f} | "
-            f"val_loss={val_loss:.4f} val_acc={val_acc:.4f} | "
-            f"lr={lr:.2e} | {elapsed:.1f}s"
-        )
-
-        if not args.no_mlflow:
-            mlflow.log_metrics(
-                {
-                    "train_loss": train_loss,
-                    "train_acc": train_acc,
-                    "val_loss": val_loss,
-                    "val_acc": val_acc,
-                    "lr": lr,
-                },
-                step=epoch,
-            )
-
-        if epoch == swa_start:
-            swa_model = AveragedModel(val_model)
-            print(f"SWA started (epoch {epoch + 1})")
-        elif epoch > swa_start and swa_model is not None:
-            swa_model.update_parameters(val_model)
-
-        is_improvement = val_acc > best_val_acc
-        is_tie_break = (val_acc == best_val_acc) and (train_acc > best_train_acc)
-
-        if is_improvement or is_tie_break:
-            if is_improvement:
-                best_val_acc = val_acc
-                best_train_acc = train_acc
-                patience_counter = 0
-                print(f"  New best model: {best_path}")
-            else:
-                best_train_acc = train_acc
-                patience_counter = 0
-                print(f"  Tie-break best model (train_acc={train_acc:.4f})")
-
-            torch.save(
-                {
-                    "epoch": epoch,
-                    "model_state": val_model.state_dict(),
-                    "val_acc": val_acc,
-                    "train_acc": train_acc,
-                    "num_classes": model_cfg.num_classes,
-                    "classes": CLASSES,
-                },
-                best_path,
-            )
-        else:
-            patience_counter += 1
-            if patience_counter >= cfg.early_stopping_patience:
-                print(f"Early stopping ({patience_counter} epochs without improvement)")
-                break
-
-    print(f"\nBest val_acc: {best_val_acc:.4f}")
-
-    if swa_model is not None:
-        print("Updating SWA BatchNorm statistics...")
-        update_bn(train_loader, swa_model, device=device)
-        _, swa_val_acc = evaluate(swa_model, val_loader, criterion, device)
-        print(f"SWA val_acc: {swa_val_acc:.4f}")
-        if swa_val_acc > best_val_acc:
-            best_val_acc = swa_val_acc
-            torch.save(
-                {
-                    "epoch": cfg.epochs - 1,
-                    "model_state": swa_model.module.state_dict(),
-                    "val_acc": swa_val_acc,
-                    "train_acc": 0.0,
-                    "num_classes": model_cfg.num_classes,
-                    "classes": CLASSES,
-                },
-                best_path,
-            )
-            print(f"SWA checkpoint saved: {best_path}")
-
-    if not args.no_mlflow:
-        try:
-            log_model = build_model(
-                model_name=model_cfg.model_name,
-                num_classes=model_cfg.num_classes,
-                pretrained=False,
-                dropout=model_cfg.dropout,
-            )
-            if best_path.exists():
-                ckpt = torch.load(best_path, map_location="cpu", weights_only=False)
-                log_model.load_state_dict(ckpt["model_state"])
-            log_model.eval()
-            mlflow.log_metric("best_val_acc", best_val_acc)
-            try:
-                mlflow.log_artifact(str(best_path), artifact_path="checkpoint")
-                mlflow.pytorch.log_model(
-                    log_model,
-                    "model",
-                    registered_model_name=f"chefai-{model_cfg.model_name}",
-                )
-                print("MLflow artifact and champion model logged.")
-            except Exception as e:
-                print(f"WARN: MLflow artifact upload failed (local checkpoint safe): {e}")
-        finally:
-            mlflow.end_run()
+    )
+    ctx = TrainingContext(
+        cfg=cfg,
+        model_cfg=model_cfg,
+        options=options,
+        device=device,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        classes=CLASSES,
+        tracker=tracker,
+    )
+    run_training(ctx)
 
 
 if __name__ == "__main__":
@@ -4108,7 +4037,7 @@ if __name__ == "__main__":
 
 ## `src/models/21_evaluate.py`
 
-Size: 4,342 bytes
+Size: 4,098 bytes
 
 ```python
 """Test-set evaluation with 4-view TTA, classification report, and confusion matrix.
@@ -4120,59 +4049,63 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import classification_report, confusion_matrix
-from torch.utils.data import DataLoader
 
 from src.models.config import CLASSES, MODELS_DIR, PROCESSED_DIR, ModelConfig
-from src.models.dataset import FoodDataset, get_eval_transforms
-from src.models.model import build_model
+from src.models.dataset import create_split_loader
+from src.models.model import get_device, load_model_from_checkpoint
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate model on test split with TTA.")
-    parser.add_argument("--checkpoint", type=str, default=str(MODELS_DIR / "best_model.pt"))
+    parser.add_argument("--checkpoint", type=str, default=str(DEFAULT_CHECKPOINT_PATH))
     parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
     print(f"Device: {device}")
 
-    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    model_cfg = ModelConfig()
+    model, classes, ckpt = load_model_from_checkpoint(
+        Path(args.checkpoint),
+        model_cfg,
+        CLASSES,
+        device,
+    )
     print(f"Checkpoint: {args.checkpoint} (val_acc={ckpt.get('val_acc', '?')})")
 
-    ckpt_classes = ckpt.get("classes")
-    classes: list[str] = list(ckpt_classes) if isinstance(ckpt_classes, list) else list(CLASSES)
     class_to_idx: dict[str, int] = {name: i for i, name in enumerate(classes)}
     idx_to_class: dict[int, str] = dict(enumerate(classes))
 
-    model_cfg = ModelConfig()
-    model = build_model(
-        model_name=model_cfg.model_name,
-        num_classes=len(classes),
-        pretrained=False,
-        dropout=model_cfg.dropout,
+    test_ds, loader = create_split_loader(
+        PROCESSED_DIR,
+        "test",
+        class_to_idx,
+        args.batch_size,
+        is_train=False,
+        num_workers=2,
+        image_size=model_cfg.image_size,
     )
-    model.load_state_dict(ckpt["model_state"])
-    model = model.to(device).eval()
-
-    test_ds = FoodDataset(PROCESSED_DIR, "test", class_to_idx, get_eval_transforms())
-    loader = DataLoader(test_ds, batch_size=args.batch_size, shuffle=False, num_workers=2)
     print(f"Test samples: {len(test_ds)}")
 
     preds_list: list[int] = []
     labels_list: list[int] = []
-    with torch.no_grad():
+    with torch.inference_mode():
         for images, labels in loader:
-            mask = labels >= 0
-            if not mask.any():
-                continue
-            images = images[mask].to(device)
-            labels = labels[mask].to(device)
+            if (labels < 0).any():
+                mask = labels >= 0
+                if not mask.any():
+                    continue
+                images = images[mask]
+                labels = labels[mask]
+            images = images.to(device)
 
             h, w = images.shape[-2:]
             crop = int(h * 0.88)
@@ -4192,8 +4125,8 @@ def main() -> None:
             avg_probs = torch.stack(probs_list, dim=0).mean(dim=0)
 
             preds = avg_probs.argmax(dim=1)
-            preds_list.extend(int(x) for x in preds.cpu().tolist())
-            labels_list.extend(int(x) for x in labels.cpu().tolist())
+            preds_list.extend(preds.cpu().tolist())
+            labels_list.extend(labels.tolist())
 
     if not preds_list:
         raise RuntimeError("No valid test samples found for evaluation")
@@ -4243,7 +4176,7 @@ if __name__ == "__main__":
 
 ## `src/models/22_explain.py`
 
-Size: 5,295 bytes
+Size: 4,852 bytes
 
 ```python
 """GradCAM explainability heatmap generator (CPU-friendly for low-VRAM GPUs).
@@ -4255,16 +4188,17 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader
 
 from src.models.config import CLASSES, MODELS_DIR, PROCESSED_DIR, ModelConfig
-from src.models.dataset import FoodDataset, get_eval_transforms
-from src.models.model import build_model, get_target_layer
+from src.models.dataset import create_split_loader
+from src.models.model import get_device, get_target_layer, load_model_from_checkpoint
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
 
 class GradCAM:
@@ -4312,38 +4246,35 @@ class GradCAM:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate GradCAM heatmaps on test samples.")
-    parser.add_argument("--checkpoint", type=str, default=str(MODELS_DIR / "best_model.pt"))
+    parser.add_argument("--checkpoint", type=str, default=str(DEFAULT_CHECKPOINT_PATH))
     parser.add_argument("--n-samples", type=int, default=8)
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
     print(f"Device: {device}")
 
-    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    model_cfg = ModelConfig()
+    model, classes, ckpt = load_model_from_checkpoint(
+        Path(args.checkpoint),
+        model_cfg,
+        CLASSES,
+        device,
+    )
     print(f"Checkpoint: {args.checkpoint} (val_acc={ckpt.get('val_acc', '?')})")
 
-    ckpt_classes = ckpt.get("classes")
-    classes: list[str] = list(ckpt_classes) if isinstance(ckpt_classes, list) else list(CLASSES)
     class_to_idx: dict[str, int] = {name: i for i, name in enumerate(classes)}
     idx_to_class: dict[int, str] = dict(enumerate(classes))
 
-    model_cfg = ModelConfig()
-    num_classes = (
-        len(ckpt_classes)
-        if isinstance(ckpt_classes, list) and ckpt_classes
-        else int(ckpt.get("num_classes", model_cfg.num_classes))
+    _, loader = create_split_loader(
+        PROCESSED_DIR,
+        "test",
+        class_to_idx,
+        args.n_samples,
+        is_train=False,
+        num_workers=0,
+        image_size=model_cfg.image_size,
+        shuffle=True,
     )
-    model = build_model(
-        model_name=model_cfg.model_name,
-        num_classes=num_classes,
-        pretrained=False,
-        dropout=model_cfg.dropout,
-    )
-    model.load_state_dict(ckpt["model_state"])
-    model = model.to(device).eval()
-
-    test_ds = FoodDataset(PROCESSED_DIR, "test", class_to_idx, get_eval_transforms())
-    loader = DataLoader(test_ds, batch_size=args.n_samples, shuffle=True, num_workers=0)
     images, labels = next(iter(loader))
 
     mask = labels >= 0
@@ -4400,7 +4331,7 @@ if __name__ == "__main__":
 
 ## `src/models/23_tune.py`
 
-Size: 4,567 bytes
+Size: 4,385 bytes
 
 ```python
 """Optuna hyperparameter optimization compatible with 2 GB VRAM GPUs.
@@ -4420,12 +4351,11 @@ import torch
 from torch.amp import GradScaler
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
-from torch.utils.data import DataLoader
 
 from src.models.config import CLASS_TO_IDX, MODELS_DIR, TrainConfig
-from src.models.dataset import FoodDataset, get_eval_transforms, get_train_transforms
+from src.models.dataset import create_split_loader
 from src.models.engine import evaluate, set_seed, train_one_epoch
-from src.models.model import build_model
+from src.models.model import build_model, get_device
 
 HPO_EPOCHS = 5
 
@@ -4438,26 +4368,27 @@ def objective(trial: optuna.Trial, cfg: TrainConfig, device: torch.device) -> fl
     dropout = trial.suggest_float("dropout", 0.1, 0.4)
 
     set_seed(cfg.seed)
-    train_ds = FoodDataset(cfg.data_dir, "train", CLASS_TO_IDX, get_train_transforms())
-    val_ds = FoodDataset(cfg.data_dir, "val", CLASS_TO_IDX, get_eval_transforms())
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=batch_size,
-        shuffle=True,
+    _, train_loader = create_split_loader(
+        cfg.data_dir,
+        "train",
+        CLASS_TO_IDX,
+        batch_size,
+        is_train=True,
         num_workers=cfg.num_workers,
         pin_memory=cfg.pin_memory,
-        drop_last=True,
     )
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=batch_size,
-        shuffle=False,
+    _, val_loader = create_split_loader(
+        cfg.data_dir,
+        "val",
+        CLASS_TO_IDX,
+        batch_size,
+        is_train=False,
         num_workers=cfg.num_workers,
         pin_memory=cfg.pin_memory,
     )
 
     model = build_model(pretrained=True, dropout=dropout).to(device)
-    criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.1)
+    criterion = torch.nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)
     optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     scheduler = CosineAnnealingLR(optimizer, T_max=HPO_EPOCHS)
     scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
@@ -4491,7 +4422,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = TrainConfig()
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
     print(f"Device: {device}")
     if device.type == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(0)}")
@@ -4524,7 +4455,7 @@ def main() -> None:
         with best_config_path.open("w", encoding="utf-8") as f:
             f.write(f"# Optuna best trial: {study.best_trial.number}\n")
             f.write(f"# Best val_acc: {study.best_value:.4f}\n")
-            f.write(f"# HPO epochs: {HPO_EPOCHS}, label_smoothing=0.1\n")
+            f.write(f"# HPO epochs: {HPO_EPOCHS}, label_smoothing={cfg.label_smoothing}\n")
             for k, v in study.best_params.items():
                 f.write(f"{k} = {v}\n")
         print(f"Saved: {best_config_path}")
@@ -4552,7 +4483,7 @@ _(empty file)_
 
 ## `src/models/config.py`
 
-Size: 2,362 bytes
+Size: 2,484 bytes
 
 ```python
 """ChefAI - Model konfigurasyonu."""
@@ -4562,7 +4493,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from src.utils import MODELS_DIR, PROCESSED_DIR, RAW_DIR
+from src.utils import (
+    DEFAULT_CHECKPOINT_PATH,
+    DEFAULT_SEED,
+    MODELS_DIR,
+    PROCESSED_DIR,
+    RAW_DIR,
+    list_class_dirs,
+)
+
+STAGING_DIR_NAMES: set[str] = {"removed", "removed_v1", "suspicious", "reports"}
 
 FALLBACK_CLASSES: list[str] = [
     "avokado_tost",
@@ -4600,16 +4540,7 @@ FALLBACK_CLASSES: list[str] = [
 
 def _discover_classes() -> list[str]:
     """Return sorted class names from data/raw/, fallback to default 30 classes."""
-    if not RAW_DIR.exists():
-        return sorted(FALLBACK_CLASSES)
-
-    classes = sorted(
-        p.name
-        for p in RAW_DIR.iterdir()
-        if p.is_dir()
-        and not p.name.startswith((".", "_"))
-        and p.name not in {"removed", "removed_v1", "suspicious", "reports"}
-    )
+    classes = [p.name for p in list_class_dirs(RAW_DIR, exclude=STAGING_DIR_NAMES)]
     return classes if classes else sorted(FALLBACK_CLASSES)
 
 
@@ -4641,6 +4572,7 @@ class TrainConfig:
     grad_accum_steps: int = 4  # efektif batch = 32
     learning_rate: float = 1e-3
     weight_decay: float = 1e-5
+    label_smoothing: float = 0.1
     early_stopping_patience: int = 12
 
     # Optimizations
@@ -4648,7 +4580,7 @@ class TrainConfig:
 
     # Paths
     output_dir: Path = MODELS_DIR
-    checkpoint_name: str = "best_model.pt"
+    checkpoint_name: str = DEFAULT_CHECKPOINT_PATH.name
 
     # MLflow
     mlflow_tracking_uri: str = "http://localhost:5000"
@@ -4656,14 +4588,18 @@ class TrainConfig:
     mlflow_run_name: str = ""
 
     # Seed
-    seed: int = 42
+    seed: int = DEFAULT_SEED
+
+    @property
+    def checkpoint_path(self) -> Path:
+        return self.output_dir / self.checkpoint_name
 ```
 
 ---
 
 ## `src/models/dataset.py`
 
-Size: 2,991 bytes
+Size: 3,925 bytes
 
 ```python
 """ChefAI - PyTorch Dataset ve transform'lar."""
@@ -4671,32 +4607,30 @@ Size: 2,991 bytes
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import torch
 from PIL import Image
-from torch.utils.data import Dataset
+from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
+
+from src.utils import IMAGE_EXTENSIONS
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
-VALID_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+VALID_EXT = IMAGE_EXTENSIONS - {".gif"}
 
 
 def get_train_transforms(image_size: int = 224) -> transforms.Compose:
-    # 200/sinif icin daha yumusak augmentation
     return transforms.Compose(
         [
-            # 256x185 crop'lu siniflar var -> scale (0.85,1.0) hepsini kapsar
-            # Ama daha agresif crop ile model detaydan çok şekle odaklanır
-            transforms.RandomResizedCrop(image_size, scale=(0.70, 1.0)),  # 0.7→0.85
+            transforms.RandomResizedCrop(image_size, scale=(0.70, 1.0)),
             transforms.RandomHorizontalFlip(p=0.5),
-            transforms.RandomRotation(10),  # 15→10
-            # RandomAffine KALDIRILDI (rotation zaten var, shear zararli)
+            transforms.RandomRotation(10),
             transforms.ColorJitter(brightness=0.3, contrast=0.3, saturation=0.3),
-            # RandomGrayscale KALDIRILDI (yemek rengi kritik)
             transforms.ToTensor(),
             transforms.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
-            transforms.RandomErasing(p=0.15, scale=(0.02, 0.15)),  # 0.3→0.15
+            transforms.RandomErasing(p=0.15, scale=(0.02, 0.15)),
         ]
     )
 
@@ -4745,20 +4679,55 @@ class FoodDataset(Dataset):
         path, label = self.samples[idx]
         try:
             with Image.open(path) as img:
-                img = img.convert("RGB")
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                elif self.transform is None:
+                    # Force pixel decode before context closes
+                    img.load()
                 if self.transform:
-                    img = self.transform(img)
+                    return self.transform(img), label
                 return img, label
         except Exception:
-            # Bozuk: -1 label ile skip edilecek
+            # Broken image skipped via -1 label
             return torch.zeros(3, self.image_size, self.image_size), -1
+
+
+def create_split_loader(
+    data_dir: Path,
+    split: str,
+    class_to_idx: dict[str, int],
+    batch_size: int,
+    *,
+    is_train: bool = False,
+    num_workers: int = 1,
+    pin_memory: bool = False,
+    image_size: int = 224,
+    shuffle: bool | None = None,
+    drop_last: bool | None = None,
+) -> tuple[FoodDataset, DataLoader[Any]]:
+    """Build FoodDataset and configured DataLoader for a split."""
+    transform = get_train_transforms(image_size) if is_train else get_eval_transforms(image_size)
+    dataset = FoodDataset(data_dir, split, class_to_idx, transform, image_size=image_size)
+    persistent = num_workers > 0
+    prefetch = 2 if num_workers > 0 else None
+    loader: DataLoader[Any] = DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=is_train if shuffle is None else shuffle,
+        drop_last=is_train if drop_last is None else drop_last,
+        num_workers=num_workers,
+        pin_memory=pin_memory,
+        persistent_workers=persistent,
+        prefetch_factor=prefetch,
+    )
+    return dataset, loader
 ```
 
 ---
 
 ## `src/models/engine.py`
 
-Size: 6,619 bytes
+Size: 7,154 bytes
 
 ```python
 """Shared training and evaluation loops, MixUp/CutMix, and EMA helpers."""
@@ -4772,6 +4741,8 @@ import torch
 import torch.nn as nn
 from torch.amp import GradScaler, autocast
 from torch.utils.data import DataLoader
+
+from src.models.model import freeze_batchnorm, get_classifier_module_ids
 
 
 def set_seed(seed: int) -> None:
@@ -4829,10 +4800,14 @@ def update_ema(
     """Update exponential moving average weights with a smooth warmup decay."""
     decay = min(decay_max, 0.9 + 0.099 * min(1.0, global_step / 500.0))
     with torch.no_grad():
-        for ema_p, p in zip(ema_model.parameters(), model.parameters(), strict=False):
-            ema_p.data.mul_(decay).add_(p.data, alpha=1.0 - decay)
+        ema_params = list(ema_model.parameters())
+        model_params = list(model.parameters())
+        if ema_params:
+            # Batch parameter updates into fused multi-tensor kernels
+            torch._foreach_mul_(ema_params, decay)
+            torch._foreach_add_(ema_params, model_params, alpha=1.0 - decay)
         for ema_b, b in zip(ema_model.buffers(), model.buffers(), strict=False):
-            ema_b.data.copy_(b.data)
+            ema_b.copy_(b)
 
 
 def train_one_epoch(
@@ -4851,35 +4826,29 @@ def train_one_epoch(
     """Run one training epoch with optional AMP, MixUp/CutMix, and EMA updates."""
     model.train()
     if backbone_frozen:
-        try:
-            head_module = model.get_classifier()  # type: ignore[operator]
-            head_module_ids = {id(m) for m in head_module.modules()}
-        except AttributeError:
-            head_module_ids = {
-                id(m)
-                for n, m in model.named_modules()
-                if n.startswith(("classifier", "head", "fc"))
-            }
+        head_module_ids = get_classifier_module_ids(model)
         for _, module in model.named_modules():
             if id(module) not in head_module_ids:
                 module.eval()
     else:
-        for module in model.modules():
-            if isinstance(module, nn.BatchNorm1d | nn.BatchNorm2d):
-                module.eval()
+        freeze_batchnorm(model, freeze_momentum=False)
 
-    total_loss = 0.0
-    correct = 0.0
+    # Accumulate metrics on device to avoid per-batch GPU sync stalls
+    running_loss = torch.zeros((), device=device, dtype=torch.float64)
+    running_correct = torch.zeros((), device=device, dtype=torch.float64)
     total = 0
     optimizer.zero_grad(set_to_none=True)
     num_batches = len(loader)
 
     for step, (images, labels) in enumerate(loader):
-        mask = labels >= 0
-        if not mask.any():
-            continue
-        images = images[mask].to(device, non_blocking=True)
-        labels = labels[mask].to(device, non_blocking=True)
+        if (labels < 0).any():
+            mask = labels >= 0
+            if not mask.any():
+                continue
+            images = images[mask]
+            labels = labels[mask]
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
 
         if use_mixup:
             mixed_images, _, mix_info = mix_batch(images, labels, use_mixup=True, use_cutmix=True)
@@ -4913,23 +4882,25 @@ def train_one_epoch(
                 update_ema(ema_model, model, global_step=global_step)
                 global_step += 1
 
-        total_loss += float(loss.item()) * accum_steps * images.size(0)
-        preds = logits.argmax(dim=1)
-        if mix_info is not None:
-            labels_b, lam = mix_info
-            correct += float(
-                (lam * (preds == labels).float() + (1.0 - lam) * (preds == labels_b).float())
-                .sum()
-                .item()
-            )
-        else:
-            correct += float((preds == labels).sum().item())
-        total += int(labels.size(0))
+        with torch.no_grad():
+            batch_n = images.size(0)
+            running_loss += loss.detach() * (accum_steps * batch_n)
+            preds = logits.argmax(dim=1)
+            if mix_info is not None:
+                labels_b, lam = mix_info
+                running_correct += (
+                    lam * (preds == labels).float() + (1.0 - lam) * (preds == labels_b).float()
+                ).sum()
+            else:
+                running_correct += (preds == labels).sum()
+            total += int(batch_n)
 
+    total_loss = float(running_loss.item())
+    correct = float(running_correct.item())
     return total_loss / max(total, 1), correct / max(total, 1), global_step
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def evaluate(
     model: nn.Module,
     loader: DataLoader[tuple[torch.Tensor, torch.Tensor]],
@@ -4938,24 +4909,29 @@ def evaluate(
 ) -> tuple[float, float]:
     """Evaluate model loss and top-1 accuracy over a validation or test DataLoader."""
     model.eval()
-    total_loss = 0.0
-    correct = 0
+    running_loss = torch.zeros((), device=device, dtype=torch.float64)
+    running_correct = torch.zeros((), device=device, dtype=torch.int64)
     total = 0
 
     for images, labels in loader:
-        mask = labels >= 0
-        if not mask.any():
-            continue
-        images = images[mask].to(device, non_blocking=True)
-        labels = labels[mask].to(device, non_blocking=True)
+        if (labels < 0).any():
+            mask = labels >= 0
+            if not mask.any():
+                continue
+            images = images[mask]
+            labels = labels[mask]
+        images = images.to(device, non_blocking=True)
+        labels = labels.to(device, non_blocking=True)
 
         logits = model(images)
         loss = criterion(logits, labels)
-        total_loss += float(loss.item()) * images.size(0)
-        preds = logits.argmax(dim=1)
-        correct += int((preds == labels).sum().item())
-        total += int(labels.size(0))
+        batch_n = images.size(0)
+        running_loss += loss.detach() * batch_n
+        running_correct += (logits.argmax(dim=1) == labels).sum()
+        total += int(batch_n)
 
+    total_loss = float(running_loss.item())
+    correct = int(running_correct.item())
     return total_loss / max(total, 1), correct / max(total, 1)
 ```
 
@@ -4963,17 +4939,28 @@ def evaluate(
 
 ## `src/models/model.py`
 
-Size: 1,023 bytes
+Size: 4,276 bytes
 
 ```python
 """ChefAI - EfficientNetV2-B0 model tanimi."""
 
 from __future__ import annotations
 
-from typing import cast
+from pathlib import Path
+from typing import Any, cast
 
 import timm
+import torch
 import torch.nn as nn
+
+from src.models.config import ModelConfig
+
+HEAD_PREFIXES: tuple[str, ...] = ("classifier", "head", "fc")
+
+
+def get_device() -> torch.device:
+    """Return CUDA device when available, otherwise CPU."""
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
 def build_model(
@@ -5000,13 +4987,568 @@ def get_target_layer(model: nn.Module) -> nn.Module:
     if isinstance(features, nn.Sequential | nn.ModuleList) and len(features) > 0:
         return cast(nn.Module, features[-1])
     raise ValueError("Target convolutional layer not found")
+
+
+def get_classifier_params(model: nn.Module) -> list[nn.Parameter]:
+    """Return classifier head parameters across timm backbones."""
+    try:
+        head: nn.Module = model.get_classifier()  # type: ignore[operator]
+        return list(head.parameters())
+    except AttributeError:
+        return [p for n, p in model.named_parameters() if n.startswith(HEAD_PREFIXES)]
+
+
+def get_classifier_module_ids(model: nn.Module) -> set[int]:
+    """Return object IDs of modules inside classifier head."""
+    try:
+        head: nn.Module = model.get_classifier()  # type: ignore[operator]
+        return {id(m) for m in head.modules()}
+    except AttributeError:
+        return {id(m) for n, m in model.named_modules() if n.startswith(HEAD_PREFIXES)}
+
+
+def freeze_batchnorm(model: nn.Module, freeze_momentum: bool = False) -> int:
+    """Set BatchNorm layers to eval mode and optionally zero momentum."""
+    count = 0
+    for module in model.modules():
+        if isinstance(module, nn.BatchNorm1d | nn.BatchNorm2d):
+            module.eval()
+            if freeze_momentum:
+                module.momentum = 0.0
+            count += 1
+    return count
+
+
+def save_checkpoint(
+    path: Path,
+    model: nn.Module,
+    epoch: int,
+    val_acc: float,
+    train_acc: float,
+    classes: list[str],
+) -> None:
+    """Save model weights and metadata checkpoint."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(
+        {
+            "epoch": epoch,
+            "model_state": model.state_dict(),
+            "val_acc": val_acc,
+            "train_acc": train_acc,
+            "num_classes": len(classes),
+            "classes": classes,
+        },
+        path,
+    )
+
+
+def load_checkpoint_dict(
+    path: Path,
+    map_location: str | torch.device = "cpu",
+) -> dict[str, Any]:
+    """Load and validate checkpoint dictionary from path."""
+    ckpt = torch.load(path, map_location=map_location, weights_only=False)
+    if not isinstance(ckpt, dict):
+        raise ValueError(f"Invalid checkpoint format in {path}: expected dict")
+    return ckpt
+
+
+def load_model_from_checkpoint(
+    path: Path,
+    model_cfg: ModelConfig,
+    fallback_classes: list[str],
+    device: torch.device,
+) -> tuple[nn.Module, list[str], dict[str, Any]]:
+    """Load eval-ready model and class list from checkpoint."""
+    ckpt = load_checkpoint_dict(path, map_location=device)
+    ckpt_classes = ckpt.get("classes")
+    if isinstance(ckpt_classes, list) and ckpt_classes:
+        classes = [str(c) for c in ckpt_classes]
+        num_classes = len(classes)
+    else:
+        classes = list(fallback_classes)
+        num_classes = int(ckpt.get("num_classes", model_cfg.num_classes))
+
+    model = build_model(
+        model_name=model_cfg.model_name,
+        num_classes=num_classes,
+        pretrained=False,
+        dropout=model_cfg.dropout,
+    )
+    model.load_state_dict(ckpt["model_state"])
+    return model.to(device).eval(), classes, ckpt
+```
+
+---
+
+## `src/models/trainer.py`
+
+Size: 14,653 bytes
+
+```python
+"""Modular training orchestration and injectable tracking abstractions."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import mlflow
+import mlflow.pytorch
+import torch
+import torch.nn as nn
+from torch.amp import GradScaler
+from torch.optim import AdamW
+from torch.optim.lr_scheduler import CosineAnnealingLR, LinearLR, LRScheduler, SequentialLR
+from torch.optim.swa_utils import AveragedModel, update_bn
+from torch.utils.data import DataLoader
+
+from src.models.config import ModelConfig, TrainConfig
+from src.models.engine import evaluate, train_one_epoch
+from src.models.model import (
+    build_model,
+    freeze_batchnorm,
+    get_classifier_params,
+    load_model_from_checkpoint,
+    save_checkpoint,
+)
+
+
+@dataclass(frozen=True)
+class TrainOptions:
+    """Optional training regularizers and freezing schedule."""
+
+    use_mixup: bool = True
+    use_ema: bool = True
+    freeze_epochs: int = 3
+
+
+@dataclass(frozen=True)
+class AccMetrics:
+    """Epoch accuracy pair for checkpoint comparison."""
+
+    val_acc: float
+    train_acc: float
+
+
+@dataclass(frozen=True)
+class FinalRunArtifact:
+    """Final metrics and artifacts exported after training."""
+
+    best_val_acc: float
+    best_path: Path
+    model: nn.Module
+    model_name: str
+
+
+class ExperimentTracker(Protocol):
+    """Experiment tracking interface for training runs."""
+
+    def start(self, params: dict[str, Any]) -> None:
+        """Start experiment run and log hyperparameters."""
+
+    def log_metrics(self, metrics: dict[str, float], step: int) -> None:
+        """Record per-epoch metrics."""
+
+    def log_final(self, artifact: FinalRunArtifact) -> None:
+        """Record best metric and model artifacts."""
+
+    def finish(self) -> None:
+        """Close active tracking run."""
+
+
+class NullTracker:
+    """No-op experiment tracker for local runs and tests."""
+
+    def start(self, params: dict[str, Any]) -> None:
+        pass
+
+    def log_metrics(self, metrics: dict[str, float], step: int) -> None:
+        pass
+
+    def log_final(self, artifact: FinalRunArtifact) -> None:
+        pass
+
+    def finish(self) -> None:
+        pass
+
+
+class MlflowTracker:
+    """MLflow experiment tracker implementation."""
+
+    def __init__(self, tracking_uri: str, experiment: str, run_name: str = "") -> None:
+        self._tracking_uri = tracking_uri
+        self._experiment = experiment
+        self._run_name = run_name
+
+    def start(self, params: dict[str, Any]) -> None:
+        """Initialize MLflow run and log hyperparameters."""
+        mlflow.set_tracking_uri(self._tracking_uri)
+        mlflow.set_experiment(self._experiment)
+        mlflow.start_run(run_name=self._run_name or None)
+        mlflow.log_params(params)
+
+    def log_metrics(self, metrics: dict[str, float], step: int) -> None:
+        """Log epoch metrics to MLflow."""
+        mlflow.log_metrics(metrics, step=step)
+
+    def log_final(self, artifact: FinalRunArtifact) -> None:
+        """Log best accuracy, checkpoint artifact, and model."""
+        mlflow.log_metric("best_val_acc", artifact.best_val_acc)
+        try:
+            mlflow.log_artifact(str(artifact.best_path), artifact_path="checkpoint")
+            mlflow.pytorch.log_model(
+                artifact.model,
+                "model",
+                registered_model_name=f"chefai-{artifact.model_name}",
+            )
+            print("MLflow artifact and champion model logged.")
+        except Exception as e:
+            print(f"WARN: MLflow artifact upload failed (local checkpoint safe): {e}")
+
+    def finish(self) -> None:
+        """End active MLflow run."""
+        mlflow.end_run()
+
+
+@dataclass
+class TrainingContext:
+    """Injected configuration, loaders, and dependencies for training."""
+
+    cfg: TrainConfig
+    model_cfg: ModelConfig
+    options: TrainOptions
+    device: torch.device
+    train_loader: DataLoader[Any]
+    val_loader: DataLoader[Any]
+    classes: list[str]
+    tracker: ExperimentTracker
+
+
+@dataclass
+class _LoopState:
+    model: nn.Module
+    ema_model: nn.Module | None
+    criterion: nn.Module
+    optimizer: torch.optim.Optimizer
+    scheduler: LRScheduler
+    scaler: GradScaler | None
+    swa_model: AveragedModel | None = None
+    best_val_acc: float = 0.0
+    best_train_acc: float = 0.0
+    patience_counter: int = 0
+    global_step: int = 0
+
+
+def build_ema_model(model: nn.Module, model_cfg: ModelConfig, device: torch.device) -> nn.Module:
+    """Create frozen EMA copy matching base model weights."""
+    ema_model = build_model(
+        model_name=model_cfg.model_name,
+        num_classes=model_cfg.num_classes,
+        pretrained=False,
+        dropout=model_cfg.dropout,
+    ).to(device)
+    ema_model.load_state_dict(model.state_dict())
+    for p in ema_model.parameters():
+        p.requires_grad = False
+    return ema_model
+
+
+def freeze_backbone(model: nn.Module) -> tuple[int, int]:
+    """Freeze all non-classifier parameters and return counts."""
+    head_param_ids = {id(p) for p in get_classifier_params(model)}
+    frozen = trainable = 0
+    for p in model.parameters():
+        if id(p) in head_param_ids:
+            p.requires_grad = True
+            trainable += 1
+        else:
+            p.requires_grad = False
+            frozen += 1
+    return frozen, trainable
+
+
+def unfreeze_backbone(
+    model: nn.Module,
+    cfg: TrainConfig,
+    remaining_epochs: int,
+) -> tuple[AdamW, CosineAnnealingLR, int]:
+    """Unfreeze backbone with 10x lower LR and frozen BatchNorm."""
+    for p in model.parameters():
+        p.requires_grad = True
+    head_params = get_classifier_params(model)
+    head_ids = {id(p) for p in head_params}
+    backbone_params = [p for p in model.parameters() if id(p) not in head_ids]
+
+    optimizer = AdamW(
+        [
+            {"params": backbone_params, "lr": cfg.learning_rate * 0.1},
+            {"params": head_params, "lr": cfg.learning_rate},
+        ],
+        weight_decay=cfg.weight_decay,
+    )
+    scheduler = CosineAnnealingLR(optimizer, T_max=max(remaining_epochs, 1))
+    bn_frozen = freeze_batchnorm(model, freeze_momentum=True)
+    return optimizer, scheduler, bn_frozen
+
+
+def build_scheduler(
+    optimizer: torch.optim.Optimizer,
+    total_epochs: int,
+    freeze_epochs: int,
+) -> LRScheduler:
+    """Build Cosine or Warmup+Cosine LR scheduler."""
+    if freeze_epochs > 0:
+        print(f"LR schedule: Cosine (T_max={total_epochs})")
+        return CosineAnnealingLR(optimizer, T_max=max(total_epochs, 1))
+
+    warmup_epochs = max(1, min(2, total_epochs // 10))
+    warmup_sched = LinearLR(optimizer, start_factor=0.5, total_iters=warmup_epochs)
+    cosine_sched = CosineAnnealingLR(optimizer, T_max=max(total_epochs - warmup_epochs, 1))
+    print(f"LR schedule: Warmup({warmup_epochs}) + Cosine")
+    return SequentialLR(
+        optimizer,
+        schedulers=[warmup_sched, cosine_sched],
+        milestones=[warmup_epochs],
+    )
+
+
+def evaluate_improvement(candidate: AccMetrics, best: AccMetrics) -> tuple[bool, bool]:
+    """Return (is_improvement, is_tie_break) comparing candidate to best."""
+    is_improvement = candidate.val_acc > best.val_acc
+    is_tie_break = (candidate.val_acc == best.val_acc) and (candidate.train_acc > best.train_acc)
+    return is_improvement, is_tie_break
+
+
+def resolve_export_model(
+    best_path: Path,
+    model_cfg: ModelConfig,
+    classes: list[str],
+) -> nn.Module:
+    """Load best local checkpoint on CPU or build fallback model."""
+    if best_path.exists():
+        model, _, _ = load_model_from_checkpoint(
+            best_path,
+            model_cfg,
+            classes,
+            torch.device("cpu"),
+        )
+        return model
+
+    fallback = build_model(
+        model_name=model_cfg.model_name,
+        num_classes=model_cfg.num_classes,
+        pretrained=False,
+        dropout=model_cfg.dropout,
+    )
+    return fallback.eval()
+
+
+def _init_loop_state(ctx: TrainingContext) -> _LoopState:
+    model = build_model(
+        model_name=ctx.model_cfg.model_name,
+        num_classes=ctx.model_cfg.num_classes,
+        pretrained=ctx.model_cfg.pretrained,
+        dropout=ctx.model_cfg.dropout,
+    ).to(ctx.device)
+
+    ema_model = (
+        build_ema_model(model, ctx.model_cfg, ctx.device) if ctx.options.use_ema else None
+    )
+    criterion = nn.CrossEntropyLoss(label_smoothing=ctx.cfg.label_smoothing)
+    optimizer = AdamW(
+        model.parameters(),
+        lr=ctx.cfg.learning_rate,
+        weight_decay=ctx.cfg.weight_decay,
+    )
+    scaler = (
+        GradScaler(ctx.device.type)
+        if ctx.cfg.mixed_precision and ctx.device.type == "cuda"
+        else None
+    )
+
+    if ctx.options.freeze_epochs > 0:
+        frozen, trainable = freeze_backbone(model)
+        print(
+            f"Backbone frozen: {frozen} params, {trainable} head params "
+            f"({ctx.options.freeze_epochs} epochs)"
+        )
+
+    scheduler = build_scheduler(optimizer, ctx.cfg.epochs, ctx.options.freeze_epochs)
+    return _LoopState(
+        model=model,
+        ema_model=ema_model,
+        criterion=criterion,
+        optimizer=optimizer,
+        scheduler=scheduler,
+        scaler=scaler,
+    )
+
+
+def _build_run_params(ctx: TrainingContext) -> dict[str, Any]:
+    return {
+        "epochs": ctx.cfg.epochs,
+        "batch_size": ctx.cfg.batch_size,
+        "grad_accum_steps": ctx.cfg.grad_accum_steps,
+        "learning_rate": ctx.cfg.learning_rate,
+        "weight_decay": ctx.cfg.weight_decay,
+        "model": ctx.model_cfg.model_name,
+        "mixed_precision": ctx.cfg.mixed_precision,
+        "num_classes": ctx.model_cfg.num_classes,
+        "label_smoothing": ctx.cfg.label_smoothing,
+        "mixup": ctx.options.use_mixup,
+        "ema": ctx.options.use_ema,
+        "freeze_epochs": ctx.options.freeze_epochs,
+    }
+
+
+def _run_epoch_step(ctx: TrainingContext, state: _LoopState, epoch: int) -> bool:
+    freeze_epochs = ctx.options.freeze_epochs
+    if freeze_epochs > 0 and epoch == freeze_epochs:
+        optimizer, scheduler, bn_frozen = unfreeze_backbone(
+            state.model,
+            ctx.cfg,
+            ctx.cfg.epochs - epoch,
+        )
+        state.optimizer = optimizer
+        state.scheduler = scheduler
+        print(
+            f"Backbone unfrozen (epoch {epoch + 1}): "
+            f"backbone_lr={ctx.cfg.learning_rate * 0.1:.1e}, "
+            f"head_lr={ctx.cfg.learning_rate:.1e}, bn_frozen={bn_frozen}"
+        )
+
+    t0 = time.time()
+    train_loss, train_acc, state.global_step = train_one_epoch(
+        state.model,
+        ctx.train_loader,
+        state.criterion,
+        state.optimizer,
+        state.scaler,
+        ctx.device,
+        ctx.cfg.grad_accum_steps,
+        use_mixup=ctx.options.use_mixup,
+        ema_model=state.ema_model,
+        global_step=state.global_step,
+        backbone_frozen=(freeze_epochs > 0 and epoch < freeze_epochs),
+    )
+
+    val_model = state.ema_model if state.ema_model is not None else state.model
+    val_loss, val_acc = evaluate(val_model, ctx.val_loader, state.criterion, ctx.device)
+    state.scheduler.step()
+    elapsed = time.time() - t0
+    lr = float(state.optimizer.param_groups[0]["lr"])
+
+    print(
+        f"Epoch {epoch + 1:02d}/{ctx.cfg.epochs} | "
+        f"train_loss={train_loss:.4f} train_acc={train_acc:.4f} | "
+        f"val_loss={val_loss:.4f} val_acc={val_acc:.4f} | "
+        f"lr={lr:.2e} | {elapsed:.1f}s"
+    )
+
+    ctx.tracker.log_metrics(
+        {
+            "train_loss": train_loss,
+            "train_acc": train_acc,
+            "val_loss": val_loss,
+            "val_acc": val_acc,
+            "lr": lr,
+        },
+        step=epoch,
+    )
+
+    swa_start = ctx.cfg.epochs - 10
+    if epoch == swa_start:
+        state.swa_model = AveragedModel(val_model)
+        print(f"SWA started (epoch {epoch + 1})")
+    elif epoch > swa_start and state.swa_model is not None:
+        state.swa_model.update_parameters(val_model)
+
+    is_improvement, is_tie_break = evaluate_improvement(
+        AccMetrics(val_acc=val_acc, train_acc=train_acc),
+        AccMetrics(val_acc=state.best_val_acc, train_acc=state.best_train_acc),
+    )
+    if is_improvement or is_tie_break:
+        if is_improvement:
+            state.best_val_acc = val_acc
+            print(f"  New best model: {ctx.cfg.checkpoint_path}")
+        else:
+            print(f"  Tie-break best model (train_acc={train_acc:.4f})")
+        state.best_train_acc = train_acc
+        state.patience_counter = 0
+        save_checkpoint(
+            ctx.cfg.checkpoint_path,
+            val_model,
+            epoch=epoch,
+            val_acc=val_acc,
+            train_acc=train_acc,
+            classes=ctx.classes,
+        )
+        return False
+
+    state.patience_counter += 1
+    if state.patience_counter >= ctx.cfg.early_stopping_patience:
+        print(f"Early stopping ({state.patience_counter} epochs without improvement)")
+        return True
+    return False
+
+
+def _finalize_swa(ctx: TrainingContext, state: _LoopState) -> float:
+    if state.swa_model is None:
+        return state.best_val_acc
+
+    print("Updating SWA BatchNorm statistics...")
+    update_bn(ctx.train_loader, state.swa_model, device=ctx.device)
+    _, swa_val_acc = evaluate(state.swa_model, ctx.val_loader, state.criterion, ctx.device)
+    print(f"SWA val_acc: {swa_val_acc:.4f}")
+    if swa_val_acc > state.best_val_acc:
+        save_checkpoint(
+            ctx.cfg.checkpoint_path,
+            state.swa_model.module,
+            epoch=ctx.cfg.epochs - 1,
+            val_acc=swa_val_acc,
+            train_acc=0.0,
+            classes=ctx.classes,
+        )
+        print(f"SWA checkpoint saved: {ctx.cfg.checkpoint_path}")
+        return swa_val_acc
+    return state.best_val_acc
+
+
+def run_training(ctx: TrainingContext) -> float:
+    """Execute full training, SWA, checkpointing, and tracking lifecycle."""
+    ctx.cfg.output_dir.mkdir(parents=True, exist_ok=True)
+    state = _init_loop_state(ctx)
+    ctx.tracker.start(_build_run_params(ctx))
+
+    try:
+        for epoch in range(ctx.cfg.epochs):
+            if _run_epoch_step(ctx, state, epoch):
+                break
+
+        print(f"\nBest val_acc: {state.best_val_acc:.4f}")
+        best_val_acc = _finalize_swa(ctx, state)
+        export_model = resolve_export_model(ctx.cfg.checkpoint_path, ctx.model_cfg, ctx.classes)
+        ctx.tracker.log_final(
+            FinalRunArtifact(
+                best_val_acc=best_val_acc,
+                best_path=ctx.cfg.checkpoint_path,
+                model=export_model,
+                model_name=ctx.model_cfg.model_name,
+            )
+        )
+        return best_val_acc
+    finally:
+        ctx.tracker.finish()
 ```
 
 ---
 
 ## `src/utils.py`
 
-Size: 2,951 bytes
+Size: 3,230 bytes
 
 ```python
 """Shared filesystem, image discovery, and safe file operation utilities."""
@@ -5022,11 +5564,25 @@ RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 BROKEN_DIR = DATA_DIR / "brokendata"
 EXTRA_DIR = DATA_DIR / "extradata"
-SUSPICIOUS_DIR = DATA_DIR / "suspicious"
 REPORT_DIR = DATA_DIR / "reports"
 MODELS_DIR = PROJECT_ROOT / "models"
 
 IMAGE_EXTENSIONS: set[str] = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+SPLITS: tuple[str, ...] = ("train", "val", "test")
+DEFAULT_SEED: int = 42
+DEFAULT_CHECKPOINT_PATH: Path = MODELS_DIR / "best_model.pt"
+
+
+def list_class_dirs(base_dir: Path, exclude: set[str] | None = None) -> list[Path]:
+    """Return sorted non-hidden class directories inside base_dir."""
+    if not base_dir.exists() or not base_dir.is_dir():
+        return []
+    ignored = exclude or set()
+    return sorted(
+        p
+        for p in base_dir.iterdir()
+        if p.is_dir() and not p.name.startswith((".", "_")) and p.name not in ignored
+    )
 
 
 def list_images(folder: Path) -> list[Path]:
@@ -5055,15 +5611,6 @@ def folder_size_bytes(folder: Path) -> int:
             except OSError:
                 pass
     return total
-
-
-def human_size(n: float) -> str:
-    """Format byte size into a human-readable unit."""
-    for unit in ["B", "KB", "MB", "GB"]:
-        if n < 1024:
-            return f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} TB"
 
 
 def human_mb(n_bytes: int) -> str:
@@ -5414,7 +5961,7 @@ _(Content was not included by reta export)_
 
 ## `src/models/__pycache__/dataset.cpython-312.pyc`
 
-Size: 4,449 bytes
+Size: 4,447 bytes
 
 _(Content was not included by reta export)_
 
@@ -5438,7 +5985,7 @@ _(Directory content was not included by reta export)_
 
 ## `exports/`
 
-Size: 152,483 bytes
+Size: 168,874 bytes
 
 _(Directory content was not included by reta export)_
 

@@ -7,7 +7,9 @@ Usage:
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from icrawler.builtin import (
     BaiduImageCrawler,
@@ -715,7 +717,7 @@ def download_google(folder: Path, query: str, count: int, offset: int, date_filt
         print(f"    Google ERROR: {e}")
 
 
-def download_bing(folder: Path, query: str, count: int, offset: int, date_filter=None):
+def download_bing(folder: Path, query: str, count: int, offset: int):
     try:
         crawler = BingImageCrawler(
             feeder_threads=1,
@@ -728,7 +730,7 @@ def download_bing(folder: Path, query: str, count: int, offset: int, date_filter
         print(f"    Bing ERROR: {e}")
 
 
-def download_baidu(folder: Path, query: str, count: int, offset: int, date_filter=None):
+def download_baidu(folder: Path, query: str, count: int, offset: int):
     try:
         crawler = BaiduImageCrawler(
             feeder_threads=1,
@@ -741,7 +743,7 @@ def download_baidu(folder: Path, query: str, count: int, offset: int, date_filte
         print(f"    Baidu ERROR: {e}")
 
 
-def download_flickr(folder: Path, query: str, count: int, offset: int, date_filter=None):
+def download_flickr(folder: Path, query: str, count: int, offset: int):
     try:
         crawler = FlickrImageCrawler(
             feeder_threads=1,
@@ -754,7 +756,7 @@ def download_flickr(folder: Path, query: str, count: int, offset: int, date_filt
         print(f"    Flickr ERROR: {e}")
 
 
-ENGINE_FUNCTIONS = {
+ENGINE_FUNCTIONS: dict[str, Callable[..., None]] = {
     "google": download_google,
     "bing": download_bing,
     "baidu": download_baidu,
@@ -846,7 +848,7 @@ def main():
     print(f"{'Class':<25} {'Current':>8} {'Target':>8} {'Status':>10}")
     print("-" * 60)
 
-    plan = []
+    plan: list[str] = []
 
     for class_name in target_list:
         if class_name not in FOODS:
@@ -864,7 +866,7 @@ def main():
             continue
 
         print(f"{class_name:<25} {current:>8} {TARGET_COUNT:>8} {'MISSING':>10}")
-        plan.append((class_name, current))
+        plan.append(class_name)
 
     print("-" * 60)
     print(f"Classes to download: {len(plan)}")
@@ -878,7 +880,7 @@ def main():
         print("Cancelled.")
         return
 
-    for class_name, start_count in plan:
+    for class_name in plan:
         folder = OUTPUT_DIR / class_name
         before = count_images(folder)
         offset = max_index(folder) + 1

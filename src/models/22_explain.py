@@ -7,16 +7,17 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.utils.data import DataLoader
 
 from src.models.config import CLASSES, MODELS_DIR, PROCESSED_DIR, ModelConfig
-from src.models.dataset import FoodDataset, get_eval_transforms
-from src.models.model import build_model, get_target_layer
+from src.models.dataset import create_split_loader
+from src.models.model import get_device, get_target_layer, load_model_from_checkpoint
+from src.utils import DEFAULT_CHECKPOINT_PATH
 
 
 class GradCAM:
@@ -26,7 +27,17 @@ class GradCAM:
         self.model = model
         self.activations: torch.Tensor | None = None
         self.gradients: torch.Tensor | None = None
-        target_layer.register_forward_hook(self._save_activation)
+        self._hook_handle = target_layer.register_forward_hook(self._save_activation)
+
+    def close(self) -> None:
+        """Detach forward hook to prevent memory leaks."""
+        self._hook_handle.remove()
+
+    def __enter__(self) -> GradCAM:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def _save_activation(
         self,
@@ -64,38 +75,38 @@ class GradCAM:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate GradCAM heatmaps on test samples.")
-    parser.add_argument("--checkpoint", type=str, default=str(MODELS_DIR / "best_model.pt"))
+    parser.add_argument("--checkpoint", type=str, default=str(DEFAULT_CHECKPOINT_PATH))
     parser.add_argument("--n-samples", type=int, default=8)
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if args.n_samples < 1:
+        raise ValueError(f"--n-samples must be >= 1, got {args.n_samples}")
+
+    device = get_device()
     print(f"Device: {device}")
 
-    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    model_cfg = ModelConfig()
+    model, classes, ckpt = load_model_from_checkpoint(
+        Path(args.checkpoint),
+        model_cfg,
+        CLASSES,
+        device,
+    )
     print(f"Checkpoint: {args.checkpoint} (val_acc={ckpt.get('val_acc', '?')})")
 
-    ckpt_classes = ckpt.get("classes")
-    classes: list[str] = list(ckpt_classes) if isinstance(ckpt_classes, list) else list(CLASSES)
     class_to_idx: dict[str, int] = {name: i for i, name in enumerate(classes)}
     idx_to_class: dict[int, str] = dict(enumerate(classes))
 
-    model_cfg = ModelConfig()
-    num_classes = (
-        len(ckpt_classes)
-        if isinstance(ckpt_classes, list) and ckpt_classes
-        else int(ckpt.get("num_classes", model_cfg.num_classes))
+    _, loader = create_split_loader(
+        PROCESSED_DIR,
+        "test",
+        class_to_idx,
+        args.n_samples,
+        is_train=False,
+        num_workers=0,
+        image_size=model_cfg.image_size,
+        shuffle=True,
     )
-    model = build_model(
-        model_name=model_cfg.model_name,
-        num_classes=num_classes,
-        pretrained=False,
-        dropout=model_cfg.dropout,
-    )
-    model.load_state_dict(ckpt["model_state"])
-    model = model.to(device).eval()
-
-    test_ds = FoodDataset(PROCESSED_DIR, "test", class_to_idx, get_eval_transforms())
-    loader = DataLoader(test_ds, batch_size=args.n_samples, shuffle=True, num_workers=0)
     images, labels = next(iter(loader))
 
     mask = labels >= 0
@@ -106,11 +117,12 @@ def main() -> None:
     print(f"Generating GradCAM for {len(images)} samples")
 
     target_layer = get_target_layer(model)
-    gradcam = GradCAM(model, target_layer)
-    cam = gradcam.generate(images.to(device))
+    with GradCAM(model, target_layer) as gradcam:
+        cam = gradcam.generate(images.to(device))
 
+    target_size = (model_cfg.image_size, model_cfg.image_size)
     cam_resized = (
-        F.interpolate(cam.unsqueeze(1), size=(224, 224), mode="bilinear", align_corners=False)
+        F.interpolate(cam.unsqueeze(1), size=target_size, mode="bilinear", align_corners=False)
         .squeeze(1)
         .cpu()
         .numpy()
@@ -120,20 +132,24 @@ def main() -> None:
     n_rows = (n_plot + 3) // 4
     fig, axes = plt.subplots(n_rows * 2, 4, figsize=(16, 4 * n_rows * 2))
 
-    for i in range(n_plot):
-        row = (i // 4) * 2
-        col = i % 4
+    for idx in range(n_rows * 4):
+        row = (idx // 4) * 2
+        col = idx % 4
+        if idx >= n_plot:
+            axes[row, col].axis("off")
+            axes[row + 1, col].axis("off")
+            continue
 
-        img = images[i].cpu().permute(1, 2, 0).numpy()
+        img = images[idx].cpu().permute(1, 2, 0).numpy()
         img = (img - img.min()) / (img.max() - img.min() + 1e-8)
-        true_name = idx_to_class[int(labels[i].item())]
+        true_name = idx_to_class[int(labels[idx].item())]
 
         axes[row, col].imshow(img)
         axes[row, col].set_title(f"True: {true_name}", fontsize=8)
         axes[row, col].axis("off")
 
         axes[row + 1, col].imshow(img)
-        axes[row + 1, col].imshow(cam_resized[i], cmap="jet", alpha=0.5)
+        axes[row + 1, col].imshow(cam_resized[idx], cmap="jet", alpha=0.5)
         axes[row + 1, col].set_title("GradCAM attribution", fontsize=8)
         axes[row + 1, col].axis("off")
 

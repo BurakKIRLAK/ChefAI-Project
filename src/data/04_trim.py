@@ -11,10 +11,9 @@ import argparse
 import random
 from pathlib import Path
 
-from src.utils import EXTRA_DIR, RAW_DIR, list_images, safe_move
+from src.utils import DEFAULT_SEED, EXTRA_DIR, RAW_DIR, list_class_dirs, list_images, safe_move
 
 DEFAULT_TARGET = 200
-SEED = 42
 
 
 def trim_class(class_dir: Path, target_count: int, dry_run: bool) -> dict[str, int]:
@@ -24,7 +23,7 @@ def trim_class(class_dir: Path, target_count: int, dry_run: bool) -> dict[str, i
     if len(images) <= target_count:
         return stats
 
-    rng = random.Random(SEED)
+    rng = random.Random(DEFAULT_SEED)
     rng.shuffle(images)
 
     excess = images[target_count:]
@@ -50,11 +49,14 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Report only without moving")
     args = parser.parse_args()
 
+    if args.target < 0:
+        raise ValueError(f"--target must be >= 0, got {args.target}")
+
     if not RAW_DIR.exists():
         print(f"ERROR: {RAW_DIR} does not exist.")
         return
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Target: {args.target}/class | Mode: {'DRY RUN' if args.dry_run else 'MOVE'}\n")
     print(f"{'Class':<25} {'Before':>6} {'After':>6} {'Moved':>8}")
     print("-" * 55)

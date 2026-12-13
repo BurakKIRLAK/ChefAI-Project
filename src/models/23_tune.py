@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gc
 import time
 
 import mlflow
@@ -15,12 +16,11 @@ import torch
 from torch.amp import GradScaler
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
-from torch.utils.data import DataLoader
 
-from src.models.config import CLASS_TO_IDX, MODELS_DIR, TrainConfig
-from src.models.dataset import FoodDataset, get_eval_transforms, get_train_transforms
+from src.models.config import CLASS_TO_IDX, MODELS_DIR, ModelConfig, TrainConfig
+from src.models.dataset import create_split_loader
 from src.models.engine import evaluate, set_seed, train_one_epoch
-from src.models.model import build_model
+from src.models.model import build_model, get_device
 
 HPO_EPOCHS = 5
 
@@ -32,51 +32,72 @@ def objective(trial: optuna.Trial, cfg: TrainConfig, device: torch.device) -> fl
     batch_size = int(trial.suggest_categorical("batch_size", [4, 6, 8]))
     dropout = trial.suggest_float("dropout", 0.1, 0.4)
 
+    model_cfg = ModelConfig()
     set_seed(cfg.seed)
-    train_ds = FoodDataset(cfg.data_dir, "train", CLASS_TO_IDX, get_train_transforms())
-    val_ds = FoodDataset(cfg.data_dir, "val", CLASS_TO_IDX, get_eval_transforms())
-    train_loader = DataLoader(
-        train_ds,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=cfg.num_workers,
-        pin_memory=cfg.pin_memory,
-        drop_last=True,
-    )
-    val_loader = DataLoader(
-        val_ds,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=cfg.num_workers,
-        pin_memory=cfg.pin_memory,
-    )
+    train_loader = None
+    val_loader = None
+    model = None
+    optimizer = None
+    scaler = None
 
-    model = build_model(pretrained=True, dropout=dropout).to(device)
-    criterion = torch.nn.CrossEntropyLoss(label_smoothing=0.1)
-    optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
-    scheduler = CosineAnnealingLR(optimizer, T_max=HPO_EPOCHS)
-    scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
-
-    best_val_acc = 0.0
-    for epoch in range(HPO_EPOCHS):
-        train_one_epoch(
-            model,
-            train_loader,
-            criterion,
-            optimizer,
-            scaler,
-            device,
-            cfg.grad_accum_steps,
-            use_mixup=True,
+    try:
+        _, train_loader = create_split_loader(
+            cfg.data_dir,
+            "train",
+            CLASS_TO_IDX,
+            batch_size,
+            is_train=True,
+            num_workers=cfg.num_workers,
+            pin_memory=cfg.pin_memory,
+            image_size=model_cfg.image_size,
         )
-        _, val_acc = evaluate(model, val_loader, criterion, device)
-        scheduler.step()
-        best_val_acc = max(best_val_acc, val_acc)
-        trial.report(val_acc, epoch)
-        if trial.should_prune():
-            raise optuna.TrialPruned()
+        _, val_loader = create_split_loader(
+            cfg.data_dir,
+            "val",
+            CLASS_TO_IDX,
+            batch_size,
+            is_train=False,
+            num_workers=cfg.num_workers,
+            pin_memory=cfg.pin_memory,
+            image_size=model_cfg.image_size,
+        )
 
-    return best_val_acc
+        model = build_model(
+            model_name=model_cfg.model_name,
+            num_classes=model_cfg.num_classes,
+            pretrained=True,
+            dropout=dropout,
+        ).to(device)
+        criterion = torch.nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)
+        optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+        scheduler = CosineAnnealingLR(optimizer, T_max=HPO_EPOCHS)
+        scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
+
+        best_val_acc = 0.0
+        for epoch in range(HPO_EPOCHS):
+            train_one_epoch(
+                model,
+                train_loader,
+                criterion,
+                optimizer,
+                scaler,
+                device,
+                cfg.grad_accum_steps,
+                use_mixup=True,
+            )
+            _, val_acc = evaluate(model, val_loader, criterion, device)
+            scheduler.step()
+            best_val_acc = max(best_val_acc, val_acc)
+            trial.report(val_acc, epoch)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+
+        return best_val_acc
+    finally:
+        del model, optimizer, scaler, train_loader, val_loader
+        gc.collect()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
 
 def main() -> None:
@@ -86,7 +107,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = TrainConfig()
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = get_device()
     print(f"Device: {device}")
     if device.type == "cuda":
         print(f"GPU: {torch.cuda.get_device_name(0)}")
@@ -106,6 +127,11 @@ def main() -> None:
             timeout=args.timeout,
         )
 
+        completed = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+        if not completed:
+            print("\nNo completed trials finished.")
+            return
+
         print(f"\nBest trial: {study.best_trial.number}")
         print(f"Best val_acc: {study.best_value:.4f}")
         for k, v in study.best_params.items():
@@ -119,7 +145,7 @@ def main() -> None:
         with best_config_path.open("w", encoding="utf-8") as f:
             f.write(f"# Optuna best trial: {study.best_trial.number}\n")
             f.write(f"# Best val_acc: {study.best_value:.4f}\n")
-            f.write(f"# HPO epochs: {HPO_EPOCHS}, label_smoothing=0.1\n")
+            f.write(f"# HPO epochs: {HPO_EPOCHS}, label_smoothing={cfg.label_smoothing}\n")
             for k, v in study.best_params.items():
                 f.write(f"{k} = {v}\n")
         print(f"Saved: {best_config_path}")

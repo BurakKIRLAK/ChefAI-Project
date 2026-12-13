@@ -10,7 +10,7 @@ import torch
 CKPT = Path("models/champion_08717.pt")
 OUT = Path("models/champion_08717_meta.json")
 
-ckpt = torch.load(CKPT, map_location="cpu", weights_only=False)
+ckpt = torch.load(CKPT, map_location="cpu", weights_only=True)
 sha = hashlib.sha256(CKPT.read_bytes()).hexdigest()[:16]
 
 meta = {

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from src.utils import RAW_DIR, list_images
+from src.utils import RAW_DIR, list_class_dirs, list_images
 
 warnings.filterwarnings("ignore", category=UserWarning, module="PIL")
 
@@ -29,7 +29,8 @@ def clean_class(folder: Path, dry_run: bool) -> dict[str, int]:
     for img_path in images:
         try:
             with Image.open(img_path) as img:
-                digest = hashlib.md5(img.convert("RGB").tobytes()).hexdigest()
+                rgb_img = img if img.mode == "RGB" else img.convert("RGB")
+                digest = hashlib.md5(rgb_img.tobytes()).hexdigest()
 
             if digest in seen:
                 if not dry_run:
@@ -54,7 +55,7 @@ def main() -> None:
         print(f"ERROR: {RAW_DIR} does not exist.")
         return
 
-    classes = sorted(p for p in RAW_DIR.iterdir() if p.is_dir())
+    classes = list_class_dirs(RAW_DIR)
     print(f"Mode: {'DRY RUN' if args.dry_run else 'DELETE'} | Classes: {len(classes)}\n")
     print(f"{'Class':<25} {'Before':>6} {'After':>6} {'Dup':>5} {'Err':>5}")
     print("-" * 55)
