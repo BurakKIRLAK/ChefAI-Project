@@ -42,7 +42,7 @@ services:
     restart: unless-stopped
 
   minio-init:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio-client:latest-dev
     container_name: chefai-minio-init
     depends_on:
       - minio

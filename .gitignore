@@ -88,7 +88,7 @@ monitoring/data/
 monitoring/reports/
 
 # Export
-project_export.txt
+project_export.md
 exports/
 
 # Local helper scripts
@@ -107,3 +107,4 @@ data/*.7z
 # Course PDF materials
 docs/*.pdf
 data/removed_v1/
+exports/
