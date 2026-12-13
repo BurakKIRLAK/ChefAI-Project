@@ -13,12 +13,12 @@ import torch
 from fastapi import FastAPI, File, UploadFile
 from PIL import Image
 from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.api.allergens import (
     ALLERGENS,
     evaluate_allergens,
-    normalize_allergen_key,
+    find_unknown_allergens,
     parse_allergens,
 )
 from src.api.service import (
@@ -35,6 +35,7 @@ from src.models.model import get_device
 from src.utils import DEFAULT_CHECKPOINT_PATH
 
 MODEL: torch.nn.Module | None = None
+WEIGHTS_LOADED: bool = False
 MODEL_PATH = os.getenv("MODEL_PATH", str(DEFAULT_CHECKPOINT_PATH))
 IMAGE_SIZE = ModelConfig().image_size
 DEVICE = get_device()
@@ -45,7 +46,7 @@ IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage model lifecycle across FastAPI startup and shutdown."""
-    global MODEL, IDX_TO_CLASS_ACTIVE
+    global MODEL, WEIGHTS_LOADED, IDX_TO_CLASS_ACTIVE
     spec = ModelLoadSpec(
         model_path=Path(MODEL_PATH),
         cfg=ModelConfig(),
@@ -54,13 +55,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     model, idx_to_class, val_acc = initialize_model(spec)
     MODEL = model
+    WEIGHTS_LOADED = val_acc is not None
     IDX_TO_CLASS_ACTIVE = idx_to_class
-    if val_acc is not None:
+    if WEIGHTS_LOADED:
         print(f"[chefai-api] Model loaded: {spec.model_path} (val_acc={val_acc})")
     else:
         print(f"[chefai-api] WARNING: {spec.model_path} missing, using random weights")
     yield
     MODEL = None
+    WEIGHTS_LOADED = False
 
 
 app = FastAPI(title="ChefAI", version="1.0.0", lifespan=lifespan)
@@ -82,6 +85,7 @@ class AllergyCheck(BaseModel):
     confidence: float
     allergens: list[str]
     warnings: list[str]
+    unknown_allergens: list[str] = Field(default_factory=list)
     safe: bool
 
 
@@ -103,16 +107,13 @@ def _predict(img: Image.Image) -> Prediction:
     )
 
 
-def _normalize_allergen_key(key: str) -> str:
-    return normalize_allergen_key(key)
-
-
 @app.get("/health")
 async def health() -> dict[str, Any]:
     """Return service and model readiness status."""
     return {
         "status": "ok",
         "model_loaded": MODEL is not None,
+        "weights_loaded": WEIGHTS_LOADED,
         "device": str(DEVICE),
         "model_path": MODEL_PATH,
     }
@@ -132,10 +133,12 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> Al
     pred = await asyncio.to_thread(_predict, img)
     user_allergens = parse_allergens(allergens)
     warnings = evaluate_allergens(pred.class_name, user_allergens, allergen_map=ALLERGENS)
+    unknown_allergens = find_unknown_allergens(user_allergens, allergen_map=ALLERGENS)
     return AllergyCheck(
         class_name=pred.class_name,
         confidence=pred.confidence,
         allergens=user_allergens,
         warnings=warnings,
-        safe=len(warnings) == 0,
+        unknown_allergens=unknown_allergens,
+        safe=len(warnings) == 0 and len(unknown_allergens) == 0,
     )

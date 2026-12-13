@@ -36,7 +36,7 @@ Amac   : Bozuk, acilamayan veya 200x200'den kucuk gorselleri `data/raw/` icinden
 
 ---
 
-## ADIM 4: Duplicate (Ayni) Gorselleri Sil
+## ADIM 3: Duplicate (Ayni) Gorselleri Sil
 
 Script : `src/data/03_deduplicate.py`
 Amac   : MD5 piksel hash karsilastirmasi ile birebir ayni gorselleri siler.
@@ -45,7 +45,7 @@ Amac   : MD5 piksel hash karsilastirmasi ile birebir ayni gorselleri siler.
 
 ---
 
-## ADIM 5: Fazlaliklari Extradata'ya Tasi
+## ADIM 4: Fazlaliklari Extradata'ya Tasi
 
 Script : `src/data/04_trim.py`
 Amac   : Her sinifta 200'den fazla gorsel varsa, fazlasini `data/extradata/` altina tasir.
@@ -58,7 +58,7 @@ Geri almak icin:
 
 ---
 
-## ADIM 6: Yeniden Numaralandirma ve Durum Kontrolu
+## ADIM 5: Yeniden Numaralandirma ve Durum Kontrolu
 
 Script : `src/data/07_renumber.py`, `src/data/10_status.py`
 Amac   : `data/raw/` gorsellerini 000001.. formatina cevirir ve guncel durumu raporlar.
@@ -68,7 +68,7 @@ Amac   : `data/raw/` gorsellerini 000001.. formatina cevirir ve guncel durumu ra
 
 ---
 
-## ADIM 7: Train / Val / Test Bolumu
+## ADIM 6: Train / Val / Test Bolumu
 
 Script : `src/data/06_split.py`
 Amac   : `data/raw/` icindeki gorselleri %25/%25/%50 oraninda `data/processed/{train,val,test}/<sinif>/` altina kopyalar.
@@ -83,7 +83,7 @@ Beklenen (30 sinif x 200 gorsel):
 
 ---
 
-## ADIM 8: DVC ile Versiyonlama
+## ADIM 7: DVC ile Versiyonlama
 
     poetry run dvc add data/raw
     poetry run dvc add data/processed
@@ -99,7 +99,7 @@ Beklenen (30 sinif x 200 gorsel):
 | 01 | `01_download.py`         | Eksik gorselleri indir      | `data/raw/`        |
 | 02 | `02_filter_broken.py`    | Bozuk/kucuk sil             | (silinir)          |
 | 03 | `03_deduplicate.py`      | Duplicate sil               | (silinir)          |
-| 05 | `04_trim.py`             | Fazlaliklari tasi           | `data/extradata/`  |
+| 04 | `04_trim.py`             | Fazlaliklari tasi           | `data/extradata/`  |
 | 06 | `06_split.py`            | Train/val/test bol          | `data/processed/`  |
 | 07 | `07_renumber.py`         | `000001...` numaralandir    | `raw/` & `proc/`   |
 | 10 | `10_status.py`           | Durum ve disk raporu        | (ekran)            |

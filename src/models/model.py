@@ -1,4 +1,4 @@
-"""ChefAI - EfficientNetV2-B0 model tanimi."""
+"""EfficientNetV2-B0 model definition and checkpoint helpers."""
 
 from __future__ import annotations
 

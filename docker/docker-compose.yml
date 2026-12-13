@@ -1,6 +1,6 @@
 services:
   # ============================================================
-  # MLOPS STACK - PDF sayfa 5
+  # MLOps stack (MLflow, MinIO, PostgreSQL)
   # ============================================================
   mlflow:
     image: ghcr.io/mlflow/mlflow:v2.20.0
@@ -17,7 +17,9 @@ services:
         pip install --no-cache-dir "psycopg2-binary==2.9.10" "boto3==1.36.0" &&
         exec mlflow server \
           --backend-store-uri "postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD:-mlflow}@postgres:5432/${POSTGRES_DB:-mlflow}" \
-          --default-artifact-root s3://mlflow/ \
+          --default-artifact-root mlflow-artifacts:/ \
+          --artifacts-destination s3://mlflow/ \
+          --serve-artifacts \
           --host 0.0.0.0 \
           --port 5000
     depends_on:
@@ -67,7 +69,7 @@ services:
     restart: unless-stopped
 
   # ============================================================
-  # API + MONITORING (profil ile ayrildi; setup'ta kalkmaz)
+  # API and monitoring (profile-gated; skipped on default up)
   # ============================================================
   chefai-api:
     profiles: ["app"]

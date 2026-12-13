@@ -67,18 +67,18 @@ async def decode_upload_image(
 ) -> Image.Image:
     """Validate uploaded file and decode RGB image."""
     if file.content_type and not file.content_type.startswith("image/"):
-        raise HTTPException(400, "Gecersiz dosya turu (image/* bekleniyor)")
+        raise HTTPException(400, "Invalid file type (expected image/*)")
 
     data = await file.read(max_bytes + 1)
     if not data:
-        raise HTTPException(400, "Bos dosya")
+        raise HTTPException(400, "Empty file")
     if len(data) > max_bytes:
-        raise HTTPException(413, "Dosya boyutu cok buyuk (maksimum 10 MB)")
+        raise HTTPException(413, "File too large (max 10 MB)")
 
     try:
         return await asyncio.to_thread(_decode_rgb_bytes, data)
     except Exception as e:
-        raise HTTPException(400, f"Gorsel acilamadi: {e}") from e
+        raise HTTPException(400, f"Failed to decode image: {e}") from e
 
 
 @torch.inference_mode()
@@ -89,15 +89,15 @@ def predict_image(
 ) -> PredictionResult:
     """Run forward pass and return top-5 probabilities."""
     if model is None:
-        raise HTTPException(503, "Model yuklu degil")
+        raise HTTPException(503, "Model not loaded")
     if not isinstance(img, Image.Image):
-        raise HTTPException(400, f"Beklenen PIL Image, alinan: {type(img).__name__}")
+        raise HTTPException(400, f"Expected PIL Image, got: {type(img).__name__}")
 
     transformed = ctx.transform(img)
     if not isinstance(transformed, torch.Tensor):
-        raise HTTPException(500, f"TRANSFORM tensor dondurmedi: {type(transformed).__name__}")
+        raise HTTPException(500, f"Transform did not return tensor: {type(transformed).__name__}")
     if transformed.dim() != 3:
-        raise HTTPException(500, f"Beklenen (C,H,W), alinan: {tuple(transformed.shape)}")
+        raise HTTPException(500, f"Expected (C,H,W), got: {tuple(transformed.shape)}")
 
     tensor = transformed.unsqueeze(0).to(ctx.device)
     probs = model(tensor).softmax(dim=1)[0]

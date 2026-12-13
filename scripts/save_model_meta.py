@@ -1,78 +1,74 @@
-"""Best model metadata'sini JSON olarak kaydeder."""
+"""Save trained checkpoint metadata as JSON."""
 
+from __future__ import annotations
+
+import argparse
 import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
 
-import torch
+from src.models.config import CLASSES, ModelConfig
+from src.models.model import load_checkpoint_dict
+from src.utils import (
+    DEFAULT_CHECKPOINT_PATH,
+    MODELS_DIR,
+    PROCESSED_DIR,
+    SPLITS,
+    count_images,
+    list_class_dirs,
+)
 
-CKPT = Path("models/champion_08717.pt")
-OUT = Path("models/champion_08717_meta.json")
 
-ckpt = torch.load(CKPT, map_location="cpu", weights_only=True)
-sha = hashlib.sha256(CKPT.read_bytes()).hexdigest()[:16]
+def _collect_split_counts() -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for split in SPLITS:
+        split_dir = PROCESSED_DIR / split
+        if not split_dir.exists():
+            counts[f"{split}_samples"] = 0
+            continue
+        counts[f"{split}_samples"] = sum(count_images(c) for c in list_class_dirs(split_dir))
+    return counts
 
-meta = {
-    "checkpoint_file": str(CKPT),
-    "checkpoint_size_mb": round(CKPT.stat().st_size / 1024 / 1024, 2),
-    "checkpoint_sha256_16": sha,
-    "saved_at": datetime.now().isoformat(),
-    "training": {
-        "run_name": "painted-swan-832",
-        "run_id": "a1fb96e8d9da4d95bfe8165636ba6dbb",
-        "mlflow_url": "http://localhost:5000/#/experiments/1/runs/a1fb96e8d9da4d95bfe8165636ba6dbb",
-        "best_epoch": int(ckpt["epoch"]) + 1,
-        "best_val_acc": float(ckpt["val_acc"]),
-        "num_classes": int(ckpt["num_classes"]),
-        "total_epochs": 35,
-        "early_stopping": "not triggered",
-        "hyperparams": {
-            "model": "tf_efficientnetv2_b0.in1k",
-            "batch_size": 8,
-            "grad_accum_steps": 4,
-            "learning_rate": 1e-3,
-            "weight_decay": 1e-5,
-            "freeze_epochs": 3,
-            "backbone_lr_after_unfreeze": 1e-4,
-            "head_lr_after_unfreeze": 1e-3,
-            "bn_frozen": 59,
-            "mixed_precision": True,
-            "label_smoothing": 0.1,
-            "mixup": True,
-            "ema": True,
-            "scheduler": "CosineAnnealingLR T_max=35",
-            "patience": 12,
-            "seed": 42,
-        },
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export checkpoint metadata to JSON.")
+    parser.add_argument("--checkpoint", type=str, default=str(DEFAULT_CHECKPOINT_PATH))
+    parser.add_argument("--output", type=str, default=str(MODELS_DIR / "best_model_meta.json"))
+    args = parser.parse_args()
+
+    ckpt_path = Path(args.checkpoint)
+    if not ckpt_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+
+    ckpt = load_checkpoint_dict(ckpt_path, map_location="cpu")
+    sha = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()[:16]
+    model_cfg = ModelConfig()
+    split_counts = _collect_split_counts()
+    classes = ckpt.get("classes", CLASSES)
+
+    meta = {
+        "checkpoint_file": str(ckpt_path),
+        "checkpoint_size_mb": round(ckpt_path.stat().st_size / 1024 / 1024, 2),
+        "checkpoint_sha256_16": sha,
+        "saved_at": datetime.now().isoformat(),
+        "model": model_cfg.model_name,
+        "best_epoch": int(ckpt.get("epoch", 0)) + 1,
+        "best_val_acc": float(ckpt.get("val_acc", 0.0)),
+        "train_acc": float(ckpt.get("train_acc", 0.0)),
+        "num_classes": int(ckpt.get("num_classes", len(classes))),
+        "classes": classes,
         "data": {
-            "train_samples": 4800,
-            "val_samples": 600,
-            "test_samples": 600,
-            "classes": 30,
-            "split_ratio": "80/10/10",
+            **split_counts,
+            "split_ratio": "25/25/50",
         },
-    },
-    "evaluation": {
-        "val_acc": 0.8717,
-        "test_acc": 0.8650,
-        "macro_f1": 0.86,
-        "weighted_f1": 0.86,
-        "tta_views": 4,
-        "confusion_matrix": "models/confusion_matrix.png",
-    },
-    "weak_classes": {
-        "tavuk_sote": {"recall": 0.60, "confused_with": "izgara_tavuk"},
-        "imam_bayildi": {"recall": 0.60, "confused_with": "karniyarik"},
-        "pide": {"recall": 0.65, "confused_with": "pizza"},
-        "mercimek_corbasi": {"recall": 0.75, "confused_with": "ezogelin_corbasi"},
-    },
-    "known_issues": [
-        "MLflow artifact upload failed (S3 credentials) - metrics saved, model file local only",
-        "MLflow log_model bug: final epoch model logged, not best epoch",
-    ],
-}
+    }
 
-OUT.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-print(f"Yazildi: {OUT}")
-print(json.dumps(meta, indent=2, ensure_ascii=False))
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Saved: {out_path}")
+
+
+if __name__ == "__main__":
+    main()

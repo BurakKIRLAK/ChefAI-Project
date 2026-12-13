@@ -65,7 +65,7 @@ MLOps_Project/
 │   ├── models/           Core modules (config, dataset, model, engine) and scripts (20-23)
 │   └── api/              FastAPI service (prediction, allergen check, metrics)
 ├── tests/                Pytest test suite
-├── export.py             Source code exporter
+├── Makefile              Common setup, data, training, and lint commands
 └── pyproject.toml        Dependencies and tool configuration
 ```
 
@@ -149,7 +149,7 @@ poetry run python -m src.data.11_manage clear processed
 | --- | --- | --- |
 | `20` | `20_train.py` | Train model with MLflow logging, AMP, MixUp/CutMix, EMA, and SWA |
 | `21` | `21_evaluate.py` | Evaluate test split using 4-view TTA and save `confusion_matrix.png` |
-| `22` | `22_explain.py` | Generate GradCAM attribution heatmaps (`shap_heatmap.png`) |
+| `22` | `22_explain.py` | Generate GradCAM attribution heatmaps (`gradcam_heatmap.png`) |
 | `23` | `23_tune.py` | Run Optuna hyperparameter search and log results to MLflow |
 
 ### Training Examples
@@ -222,14 +222,6 @@ requests targeting `main`:
 1. **lint-and-test:** Executes `ruff check`, `ruff format --check`, `mypy`,
    and `pytest`.
 2. **docker-build:** Verifies that `docker/Dockerfile` builds cleanly.
-
-## Export
-
-Export all text-based project source files into a single file:
-
-```bash
-poetry run python export.py -o project_export.txt
-```
 
 ## Authors
 

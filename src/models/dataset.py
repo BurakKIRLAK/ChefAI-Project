@@ -1,4 +1,4 @@
-"""ChefAI - PyTorch Dataset ve transform'lar."""
+"""PyTorch Dataset and image transforms."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ class FoodDataset(Dataset):
         self.samples: list[tuple[Path, int]] = []
 
         if not self.root.exists():
-            raise FileNotFoundError(f"Split bulunamadi: {self.root}")
+            raise FileNotFoundError(f"Split directory not found: {self.root}")
 
         for class_name, label in class_to_idx.items():
             class_dir = self.root / class_name

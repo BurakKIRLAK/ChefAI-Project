@@ -25,8 +25,7 @@ OUTPUT_DIR = RAW_DIR
 TARGET_COUNT = 220
 WAIT_SECONDS = 2.5
 
-# Tarih filtreleri: Google icin farkli yillar kullanilir (daha cesitli sonuclar)
-# (baslangic_yil, baslangic_ay, baslangic_gun), (bitis_yil, bitis_ay, bitis_gun)
+# Year ranges diversify Google search results
 DATE_FILTERS = [
     ((2020, 1, 1), (2020, 12, 31)),
     ((2021, 1, 1), (2021, 12, 31)),
@@ -39,25 +38,16 @@ ENGINES = {
     "google": True,
     "bing": True,
     "baidu": True,
-    # Flickr icrawler API key ister; FLICKR_API_KEY env yoksa sessizce 0 indirir.
-    # .env'e FLICKR_API_KEY ekledikten sonra True yap.
+    # Flickr requires FLICKR_API_KEY env var
     "flickr": False,
 }
 
-# -------------------------------------------------------------------
-# SELECTED CLASSES / SECILEN SINIFLAR
-# Bos birakilirsa TUM 30 sinif taranir.
-# -------------------------------------------------------------------
-SELECTED: list[str] = []  # bos = hepsi
+# Leave empty to scan all classes
+SELECTED: list[str] = []
 
-# -------------------------------------------------------------------
-# FOOD LIST / YEMEK LISTESI
-# Her yemek icin coklu dil ve coklu aci kullanilir.
-# -------------------------------------------------------------------
+# Multilingual query list per food class
 FOODS = {
-    # =================================================================
-    # CORBALAR
-    # =================================================================
+    # Soups
     "mercimek_corbasi": [
         "mercimek çorbası",
         "kırmızı mercimek",
@@ -120,9 +110,7 @@ FOODS = {
         "soupe poulet traditionnelle",
         "sopa pollo casera",
     ],
-    # =================================================================
-    # ANA YEMEK - ET VE TAVUK
-    # =================================================================
+    # Main dishes - meat & poultry
     "izgara_tavuk": [
         "ızgara tavuk",
         "tavuk göğsü ızgara",
@@ -239,9 +227,7 @@ FOODS = {
         "manti yogur casero",
         "manti yogurt tradizionale",
     ],
-    # =================================================================
-    # ANA YEMEK - SEBZE
-    # =================================================================
+    # Main dishes - vegetables
     "zeytinyagli_fasulye": [
         "zeytinyağlı fasulye",
         "yeşil fasulye zeytinyağlı",
@@ -328,9 +314,7 @@ FOODS = {
         "verduras horno caseras",
         "verdure forno",
     ],
-    # =================================================================
-    # HAMUR ISLERI
-    # =================================================================
+    # Pastries
     "pizza": [
         "pizza",
         "pizza margherita",
@@ -424,9 +408,7 @@ FOODS = {
         "gozleme turco casero",
         "gozleme turca",
     ],
-    # =================================================================
-    # PILAV VE MAKARNA
-    # =================================================================
+    # Rice & sides
     "pirinc_pilavi": [
         "pirinç pilavı",
         "şehriyeli pilav",
@@ -513,9 +495,7 @@ FOODS = {
         "mejillones caseros",
         "cozze tradizionali",
     ],
-    # =================================================================
-    # KAHVALTILIK
-    # =================================================================
+    # Breakfast
     "omlet": [
         "omlet",
         "peynirli omlet",
@@ -580,9 +560,7 @@ FOODS = {
         "homemade avocado toast",
         "healthy avocado toast",
     ],
-    # =================================================================
-    # TATLILAR
-    # =================================================================
+    # Desserts
     "kek": [
         "kek",
         "çikolatalı kek",
@@ -671,7 +649,7 @@ FOODS = {
 }
 
 def max_index(folder: Path) -> int:
-    """Klasordeki en buyuk sayisal dosya adi (ornek: 00123.jpg -> 123)."""
+    """Return highest numeric image stem in folder."""
     result = 0
     for p in folder.glob("*.*"):
         if p.suffix.lower() not in IMAGE_EXTENSIONS:
@@ -684,10 +662,7 @@ def max_index(folder: Path) -> int:
 
 
 def pick_date_filter(offset: int):
-    """
-    Offset'e gore tarih filtresi secer (dongu halinde).
-    Boylece ayni terim farkli yillarda aranir -> farkli sonuclar.
-    """
+    """Cycle through DATE_FILTERS by offset."""
     if not DATE_FILTERS:
         return None
     return DATE_FILTERS[offset % len(DATE_FILTERS)]
@@ -768,10 +743,7 @@ ENGINE_FUNCTIONS: dict[str, Callable[..., None]] = {
 # DOWNLOAD UNTIL TARGET
 # -------------------------------------------------------------------
 def download_until_target(folder: Path, queries: list, target: int, offset: int):
-    """
-    Her turda mevcut sayiyi kontrol eder.
-    Hedefe ulasirsa hemen durur, bir sonraki sinifa gecer.
-    """
+    """Crawl active engines until folder reaches target count."""
     if target <= 0:
         return
 
@@ -810,7 +782,7 @@ def download_until_target(folder: Path, queries: list, target: int, offset: int)
 
             engine_fn = ENGINE_FUNCTIONS[engine_name]
 
-            # Google icin tarih filtresi kullan
+            # Rotate date filter per Google query
             if engine_name == "google":
                 date_filter = pick_date_filter(idx)
                 engine_fn(folder, query, engine_share, offset + idx * 100000, date_filter)
@@ -837,7 +809,7 @@ def main():
     print(f"Output dir   : {OUTPUT_DIR}")
     print(f"Output exists: {OUTPUT_DIR.exists()}")
     print(f"Active engines: {[k for k, v in ENGINES.items() if v]}")
-    print(f"Selected classes: {len(SELECTED) if SELECTED else 'ALL (30)'}")
+    print(f"Selected classes: {len(SELECTED) if SELECTED else f'ALL ({len(FOODS)})'}")
     print(f"Target/class : {TARGET_COUNT}")
     print()
 

@@ -3,12 +3,12 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  # Prometheus kendini izlesin
+  # Scrape Prometheus self metrics
   - job_name: "prometheus"
     static_configs:
       - targets: ["localhost:9090"]
 
-  # ChefAI API (deploy asamasinda aktif olacak)
+  # Scrape ChefAI API metrics
   - job_name: "chefai-api"
     static_configs:
       - targets: ["chefai-api:8000"]

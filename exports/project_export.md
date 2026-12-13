@@ -2,7 +2,7 @@
 
 **Root:** `/home/eray/Masaüstü/MLOps_Project`
 
-**Files:** 65
+**Files:** 67
 
 ---
 
@@ -16,7 +16,6 @@
 - `.gitignore`
 - `.pre-commit-config.yaml`
 - `AGENTS.md`
-- `debug_train.py`
 - `docker/.gitkeep`
 - `docker/docker-compose.yml`
 - `docker/Dockerfile`
@@ -60,26 +59,29 @@
 - `tests/.gitkeep`
 - `tests/__init__.py`
 - `tests/test_api.py`
+- `tests/test_models.py`
 - `tests/test_smoke.py`
 - `tests/test_split.py`
 - `docs/30_Foods_List.pdf` (159.5 KB, content omitted)
 - `docs/MLOps From Code to Production.pdf` (5.1 MB, content omitted)
 - `docs/MLOps_and_AI_Systems_Project_Pipeline.pdf` (200.5 KB, content omitted)
-- `Makefile.bak` (14.6 KB, content omitted)
+- `Makefile.bak` (2.5 KB, content omitted)
 - `poetry.lock` (869.1 KB, content omitted)
-- `src/data/__pycache__/02_filter_broken.cpython-312.pyc` (8.3 KB, content omitted)
-- `src/data/__pycache__/03_deduplicate.cpython-312.pyc` (3.9 KB, content omitted)
-- `src/data/__pycache__/04_trim.cpython-312.pyc` (3.7 KB, content omitted)
-- `src/data/__pycache__/06_split.cpython-312.pyc` (4.1 KB, content omitted)
-- `src/data/__pycache__/07_renumber.cpython-312.pyc` (6.1 KB, content omitted)
+- `src/data/__pycache__/02_filter_broken.cpython-312.pyc` (8.2 KB, content omitted)
+- `src/data/__pycache__/03_deduplicate.cpython-312.pyc` (3.8 KB, content omitted)
+- `src/data/__pycache__/04_trim.cpython-312.pyc` (3.6 KB, content omitted)
+- `src/data/__pycache__/06_split.cpython-312.pyc` (4.0 KB, content omitted)
+- `src/data/__pycache__/07_renumber.cpython-312.pyc` (5.8 KB, content omitted)
 - `src/data/__pycache__/10_status.cpython-312.pyc` (7.5 KB, content omitted)
 - `src/data/__pycache__/__init__.cpython-312.pyc` (156.0 B, content omitted)
 - `src/models/__pycache__/__init__.cpython-312.pyc` (158.0 B, content omitted)
-- `src/models/__pycache__/config.cpython-312.pyc` (3.6 KB, content omitted)
-- `src/models/__pycache__/dataset.cpython-312.pyc` (4.3 KB, content omitted)
-- `src/models/__pycache__/model.cpython-312.pyc` (1.6 KB, content omitted)
-- `data/` (2.4 GB, content omitted)
-- `exports/` (164.9 KB, content omitted)
+- `src/models/__pycache__/config.cpython-312.pyc` (3.9 KB, content omitted)
+- `src/models/__pycache__/dataset.cpython-312.pyc` (5.7 KB, content omitted)
+- `src/models/__pycache__/engine.cpython-312.pyc` (11.0 KB, content omitted)
+- `src/models/__pycache__/model.cpython-312.pyc` (6.9 KB, content omitted)
+- `src/models/__pycache__/trainer.cpython-312.pyc` (21.6 KB, content omitted)
+- `data/` (3.5 GB, content omitted)
+- `exports/` (172.9 KB, content omitted)
 - `mlruns/` (0.0 B, content omitted)
 - `models/` (94.5 MB, content omitted)
 - `monitoring/data/` (0.0 B, content omitted)
@@ -163,11 +165,14 @@ monitoring/reports/
 
 ## `.env.example`
 
-Size: 127 bytes
+Size: 237 bytes
 
 ```bash
 # MLflow
-MLFLOW_TRACKING_URI=file:///app/mlruns
+MLFLOW_TRACKING_URI=http://localhost:5000
+MLFLOW_S3_ENDPOINT_URL=http://localhost:9000
+AWS_ACCESS_KEY_ID=minioadmin
+AWS_SECRET_ACCESS_KEY=minioadmin
 
 # API
 API_HOST=0.0.0.0
@@ -304,7 +309,7 @@ jobs:
 
 ## `.gitignore`
 
-Size: 1,101 bytes
+Size: 1,093 bytes
 
 ```bash
 # Python
@@ -398,22 +403,22 @@ monitoring/reports/
 
 # Export
 project_export.txt
+exports/
 
-# Kisisel kontrol scripti
+# Local helper scripts
 check_project.sh
 export.py
-Makefile
 
 # Suspicious data
 data/suspicious/
 data/reports/
 
-# Buyuk veri arsivleri
+# Large data archives
 data/*.zip
 data/*.tar.gz
 data/*.7z
 
-# PDF'ler (ders materyali)
+# Course PDF materials
 docs/*.pdf
 data/removed_v1/
 ```
@@ -512,57 +517,6 @@ Size: 5,651 bytes
 
 ---
 
-## `debug_train.py`
-
-Size: 1,464 bytes
-
-```python
-import torch
-from torch.utils.data import DataLoader
-
-from src.models.config import CLASS_TO_IDX, PROCESSED_DIR
-from src.models.dataset import FoodDataset, get_eval_transforms
-from src.models.model import build_model
-
-model = build_model(pretrained=True, num_classes=30)
-
-# Hangi head?
-print("Head type:", type(model.get_classifier()).__name__)
-print("Head params:", sum(p.numel() for p in model.get_classifier().parameters()))
-
-# Backbone frozen, head trainable
-for p in model.parameters():
-    p.requires_grad = False
-for p in model.get_classifier().parameters():
-    p.requires_grad = True
-
-print("Trainable params:", sum(p.numel() for p in model.parameters() if p.requires_grad))
-
-# Data (aug YOK — saf öğrenme testi)
-ds = FoodDataset(PROCESSED_DIR, "train", CLASS_TO_IDX, get_eval_transforms())
-loader = DataLoader(ds, batch_size=16, shuffle=True, num_workers=2)
-print("Train size:", len(ds))
-
-# Kısa head-only training, lr=1e-3 (yüksek)
-opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=1e-3)
-crit = torch.nn.CrossEntropyLoss()
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model.to(device).train()
-
-for step, (imgs, lbls) in enumerate(loader):
-    imgs, lbls = imgs.to(device), lbls.to(device)
-    opt.zero_grad()
-    loss = crit(model(imgs), lbls)
-    loss.backward()
-    opt.step()
-    if step % 20 == 0:
-        print(f"step {step:3d}  loss={loss.item():.3f}")
-    if step >= 100:
-        break
-```
-
----
-
 ## `docker/.gitkeep`
 
 Size: 0 bytes
@@ -577,12 +531,12 @@ _(empty file)_
 
 ## `docker/docker-compose.yml`
 
-Size: 3,211 bytes
+Size: 3,484 bytes
 
 ```yaml
 services:
   # ============================================================
-  # MLOPS STACK - PDF sayfa 5
+  # MLOps stack (MLflow, MinIO, PostgreSQL)
   # ============================================================
   mlflow:
     image: ghcr.io/mlflow/mlflow:v2.20.0
@@ -596,10 +550,12 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        pip install --no-cache-dir psycopg2-binary boto3 &&
+        pip install --no-cache-dir "psycopg2-binary==2.9.10" "boto3==1.36.0" &&
         exec mlflow server \
-          --backend-store-uri postgresql://mlflow:mlflow@postgres:5432/mlflow \
-          --default-artifact-root s3://mlflow/ \
+          --backend-store-uri "postgresql://${POSTGRES_USER:-mlflow}:${POSTGRES_PASSWORD:-mlflow}@postgres:5432/${POSTGRES_DB:-mlflow}" \
+          --default-artifact-root mlflow-artifacts:/ \
+          --artifacts-destination s3://mlflow/ \
+          --serve-artifacts \
           --host 0.0.0.0 \
           --port 5000
     depends_on:
@@ -610,13 +566,12 @@ services:
   minio:
     image: cgr.dev/chainguard/minio:latest
     container_name: chefai-minio
-    user: "0:0"
     ports:
       - "9000:9000"
       - "9001:9001"
     environment:
-      - MINIO_ROOT_USER=minioadmin
-      - MINIO_ROOT_PASSWORD=minioadmin
+      - MINIO_ROOT_USER=${MINIO_ROOT_USER:-minioadmin}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-minioadmin}
     volumes:
       - minio-data:/data
     command: server /data --console-address ":9001"
@@ -640,17 +595,17 @@ services:
     image: postgres:16-alpine
     container_name: chefai-postgres
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
-      - POSTGRES_USER=mlflow
-      - POSTGRES_PASSWORD=mlflow
-      - POSTGRES_DB=mlflow
+      - POSTGRES_USER=${POSTGRES_USER:-mlflow}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-mlflow}
+      - POSTGRES_DB=${POSTGRES_DB:-mlflow}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     restart: unless-stopped
 
   # ============================================================
-  # API + MONITORING (profil ile ayrildi; setup'ta kalkmaz)
+  # API and monitoring (profile-gated; skipped on default up)
   # ============================================================
   chefai-api:
     profiles: ["app"]
@@ -708,7 +663,7 @@ volumes:
 
 ## `docker/Dockerfile`
 
-Size: 1,420 bytes
+Size: 1,521 bytes
 
 ```dockerfile
 # ============================================================
@@ -745,8 +700,13 @@ RUN pip install --no-cache-dir \
     "prometheus-fastapi-instrumentator>=7.0" \
     "prometheus-client>=0.21"
 
+RUN useradd --create-home --shell /bin/bash appuser
+
 COPY src/ ./src/
 COPY README.md ./
+RUN chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8000
 
@@ -807,7 +767,7 @@ Amac   : Bozuk, acilamayan veya 200x200'den kucuk gorselleri `data/raw/` icinden
 
 ---
 
-## ADIM 4: Duplicate (Ayni) Gorselleri Sil
+## ADIM 3: Duplicate (Ayni) Gorselleri Sil
 
 Script : `src/data/03_deduplicate.py`
 Amac   : MD5 piksel hash karsilastirmasi ile birebir ayni gorselleri siler.
@@ -816,7 +776,7 @@ Amac   : MD5 piksel hash karsilastirmasi ile birebir ayni gorselleri siler.
 
 ---
 
-## ADIM 5: Fazlaliklari Extradata'ya Tasi
+## ADIM 4: Fazlaliklari Extradata'ya Tasi
 
 Script : `src/data/04_trim.py`
 Amac   : Her sinifta 200'den fazla gorsel varsa, fazlasini `data/extradata/` altina tasir.
@@ -829,7 +789,7 @@ Geri almak icin:
 
 ---
 
-## ADIM 6: Yeniden Numaralandirma ve Durum Kontrolu
+## ADIM 5: Yeniden Numaralandirma ve Durum Kontrolu
 
 Script : `src/data/07_renumber.py`, `src/data/10_status.py`
 Amac   : `data/raw/` gorsellerini 000001.. formatina cevirir ve guncel durumu raporlar.
@@ -839,7 +799,7 @@ Amac   : `data/raw/` gorsellerini 000001.. formatina cevirir ve guncel durumu ra
 
 ---
 
-## ADIM 7: Train / Val / Test Bolumu
+## ADIM 6: Train / Val / Test Bolumu
 
 Script : `src/data/06_split.py`
 Amac   : `data/raw/` icindeki gorselleri %25/%25/%50 oraninda `data/processed/{train,val,test}/<sinif>/` altina kopyalar.
@@ -854,7 +814,7 @@ Beklenen (30 sinif x 200 gorsel):
 
 ---
 
-## ADIM 8: DVC ile Versiyonlama
+## ADIM 7: DVC ile Versiyonlama
 
     poetry run dvc add data/raw
     poetry run dvc add data/processed
@@ -870,7 +830,7 @@ Beklenen (30 sinif x 200 gorsel):
 | 01 | `01_download.py`         | Eksik gorselleri indir      | `data/raw/`        |
 | 02 | `02_filter_broken.py`    | Bozuk/kucuk sil             | (silinir)          |
 | 03 | `03_deduplicate.py`      | Duplicate sil               | (silinir)          |
-| 05 | `04_trim.py`             | Fazlaliklari tasi           | `data/extradata/`  |
+| 04 | `04_trim.py`             | Fazlaliklari tasi           | `data/extradata/`  |
 | 06 | `06_split.py`            | Train/val/test bol          | `data/processed/`  |
 | 07 | `07_renumber.py`         | `000001...` numaralandir    | `raw/` & `proc/`   |
 | 10 | `10_status.py`           | Durum ve disk raporu        | (ekran)            |
@@ -1018,7 +978,7 @@ _(empty file)_
 
 ## `monitoring/prometheus.yml`
 
-Size: 349 bytes
+Size: 335 bytes
 
 ```yaml
 global:
@@ -1026,12 +986,12 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  # Prometheus kendini izlesin
+  # Scrape Prometheus self metrics
   - job_name: "prometheus"
     static_configs:
       - targets: ["localhost:9090"]
 
-  # ChefAI API (deploy asamasinda aktif olacak)
+  # Scrape ChefAI API metrics
   - job_name: "chefai-api"
     static_configs:
       - targets: ["chefai-api:8000"]
@@ -1161,7 +1121,7 @@ addopts = "-v --cov=src --cov-report=term-missing"
 
 ## `README.md`
 
-Size: 8,085 bytes
+Size: 7,977 bytes
 
 ````markdown
 # ChefAI
@@ -1231,7 +1191,7 @@ MLOps_Project/
 │   ├── models/           Core modules (config, dataset, model, engine) and scripts (20-23)
 │   └── api/              FastAPI service (prediction, allergen check, metrics)
 ├── tests/                Pytest test suite
-├── export.py             Source code exporter
+├── Makefile              Common setup, data, training, and lint commands
 └── pyproject.toml        Dependencies and tool configuration
 ```
 
@@ -1315,7 +1275,7 @@ poetry run python -m src.data.11_manage clear processed
 | --- | --- | --- |
 | `20` | `20_train.py` | Train model with MLflow logging, AMP, MixUp/CutMix, EMA, and SWA |
 | `21` | `21_evaluate.py` | Evaluate test split using 4-view TTA and save `confusion_matrix.png` |
-| `22` | `22_explain.py` | Generate GradCAM attribution heatmaps (`shap_heatmap.png`) |
+| `22` | `22_explain.py` | Generate GradCAM attribution heatmaps (`gradcam_heatmap.png`) |
 | `23` | `23_tune.py` | Run Optuna hyperparameter search and log results to MLflow |
 
 ### Training Examples
@@ -1389,14 +1349,6 @@ requests targeting `main`:
    and `pytest`.
 2. **docker-build:** Verifies that `docker/Dockerfile` builds cleanly.
 
-## Export
-
-Export all text-based project source files into a single file:
-
-```bash
-poetry run python export.py -o project_export.txt
-```
-
 ## Authors
 
 Eray, Burak
@@ -1410,17 +1362,13 @@ MIT License (see [LICENSE](LICENSE))
 
 ## `scripts/best_acc.py`
 
-Size: 1,974 bytes
+Size: 1,885 bytes
 
 ```python
-"""
-En iyi dogruluk oranlarini gosterir:
-  1. Local checkpoint (models/best_model.pt)
-  2. MLflow top runs
+"""Inspect best local checkpoint and top MLflow runs.
 
-Kullanim:
+Usage:
     poetry run python scripts/best_acc.py
-    veya
     make best-acc
 """
 
@@ -1449,7 +1397,7 @@ if CHECKPOINT.exists():
     except Exception as e:
         print(f"  ERROR: {e}")
 else:
-    print("  NOT FOUND (henuz egitim yapilmamis)")
+    print("  NOT FOUND (no checkpoint saved yet)")
 
 print()
 print("=== MLflow top 5 runs ===")
@@ -1459,7 +1407,7 @@ try:
     client = MlflowClient(CFG.mlflow_tracking_uri)
     exp = client.get_experiment_by_name(CFG.mlflow_experiment)
     if exp is None:
-        print("  (experiment bulunamadi - henuz egitim yok)")
+        print("  (experiment not found)")
     else:
         runs = client.search_runs(
             [exp.experiment_id],
@@ -1467,7 +1415,7 @@ try:
             max_results=5,
         )
         if not runs:
-            print("  (run bulunamadi)")
+            print("  (no runs found)")
         else:
             for i, r in enumerate(runs, 1):
                 acc = r.data.metrics.get("best_val_acc", 0)
@@ -1475,7 +1423,7 @@ try:
                 rid = r.info.run_id[:8]
                 print(f"  {i}. {rid} | best_val_acc={acc * 100:.2f}% | {status}")
 except Exception:
-    print("  MLflow erisilemedi (make docker-up calistir)")
+    print("  MLflow unreachable (run `make docker-up`)")
 ```
 
 ---
@@ -1531,87 +1479,83 @@ else:
 
 ## `scripts/save_model_meta.py`
 
-Size: 2,667 bytes
+Size: 2,371 bytes
 
 ```python
-"""Best model metadata'sini JSON olarak kaydeder."""
+"""Save trained checkpoint metadata as JSON."""
 
+from __future__ import annotations
+
+import argparse
 import hashlib
 import json
 from datetime import datetime
 from pathlib import Path
 
-import torch
+from src.models.config import CLASSES, ModelConfig
+from src.models.model import load_checkpoint_dict
+from src.utils import (
+    DEFAULT_CHECKPOINT_PATH,
+    MODELS_DIR,
+    PROCESSED_DIR,
+    SPLITS,
+    count_images,
+    list_class_dirs,
+)
 
-CKPT = Path("models/champion_08717.pt")
-OUT = Path("models/champion_08717_meta.json")
 
-ckpt = torch.load(CKPT, map_location="cpu", weights_only=False)
-sha = hashlib.sha256(CKPT.read_bytes()).hexdigest()[:16]
+def _collect_split_counts() -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for split in SPLITS:
+        split_dir = PROCESSED_DIR / split
+        if not split_dir.exists():
+            counts[f"{split}_samples"] = 0
+            continue
+        counts[f"{split}_samples"] = sum(count_images(c) for c in list_class_dirs(split_dir))
+    return counts
 
-meta = {
-    "checkpoint_file": str(CKPT),
-    "checkpoint_size_mb": round(CKPT.stat().st_size / 1024 / 1024, 2),
-    "checkpoint_sha256_16": sha,
-    "saved_at": datetime.now().isoformat(),
-    "training": {
-        "run_name": "painted-swan-832",
-        "run_id": "a1fb96e8d9da4d95bfe8165636ba6dbb",
-        "mlflow_url": "http://localhost:5000/#/experiments/1/runs/a1fb96e8d9da4d95bfe8165636ba6dbb",
-        "best_epoch": int(ckpt["epoch"]) + 1,
-        "best_val_acc": float(ckpt["val_acc"]),
-        "num_classes": int(ckpt["num_classes"]),
-        "total_epochs": 35,
-        "early_stopping": "not triggered",
-        "hyperparams": {
-            "model": "tf_efficientnetv2_b0.in1k",
-            "batch_size": 8,
-            "grad_accum_steps": 4,
-            "learning_rate": 1e-3,
-            "weight_decay": 1e-5,
-            "freeze_epochs": 3,
-            "backbone_lr_after_unfreeze": 1e-4,
-            "head_lr_after_unfreeze": 1e-3,
-            "bn_frozen": 59,
-            "mixed_precision": True,
-            "label_smoothing": 0.1,
-            "mixup": True,
-            "ema": True,
-            "scheduler": "CosineAnnealingLR T_max=35",
-            "patience": 12,
-            "seed": 42,
-        },
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Export checkpoint metadata to JSON.")
+    parser.add_argument("--checkpoint", type=str, default=str(DEFAULT_CHECKPOINT_PATH))
+    parser.add_argument("--output", type=str, default=str(MODELS_DIR / "best_model_meta.json"))
+    args = parser.parse_args()
+
+    ckpt_path = Path(args.checkpoint)
+    if not ckpt_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+
+    ckpt = load_checkpoint_dict(ckpt_path, map_location="cpu")
+    sha = hashlib.sha256(ckpt_path.read_bytes()).hexdigest()[:16]
+    model_cfg = ModelConfig()
+    split_counts = _collect_split_counts()
+    classes = ckpt.get("classes", CLASSES)
+
+    meta = {
+        "checkpoint_file": str(ckpt_path),
+        "checkpoint_size_mb": round(ckpt_path.stat().st_size / 1024 / 1024, 2),
+        "checkpoint_sha256_16": sha,
+        "saved_at": datetime.now().isoformat(),
+        "model": model_cfg.model_name,
+        "best_epoch": int(ckpt.get("epoch", 0)) + 1,
+        "best_val_acc": float(ckpt.get("val_acc", 0.0)),
+        "train_acc": float(ckpt.get("train_acc", 0.0)),
+        "num_classes": int(ckpt.get("num_classes", len(classes))),
+        "classes": classes,
         "data": {
-            "train_samples": 4800,
-            "val_samples": 600,
-            "test_samples": 600,
-            "classes": 30,
-            "split_ratio": "80/10/10",
+            **split_counts,
+            "split_ratio": "25/25/50",
         },
-    },
-    "evaluation": {
-        "val_acc": 0.8717,
-        "test_acc": 0.8650,
-        "macro_f1": 0.86,
-        "weighted_f1": 0.86,
-        "tta_views": 4,
-        "confusion_matrix": "models/confusion_matrix.png",
-    },
-    "weak_classes": {
-        "tavuk_sote": {"recall": 0.60, "confused_with": "izgara_tavuk"},
-        "imam_bayildi": {"recall": 0.60, "confused_with": "karniyarik"},
-        "pide": {"recall": 0.65, "confused_with": "pizza"},
-        "mercimek_corbasi": {"recall": 0.75, "confused_with": "ezogelin_corbasi"},
-    },
-    "known_issues": [
-        "MLflow artifact upload failed (S3 credentials) - metrics saved, model file local only",
-        "MLflow log_model bug: final epoch model logged, not best epoch",
-    ],
-}
+    }
 
-OUT.write_text(json.dumps(meta, indent=2, ensure_ascii=False))
-print(f"Yazildi: {OUT}")
-print(json.dumps(meta, indent=2, ensure_ascii=False))
+    out_path = Path(args.output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"Saved: {out_path}")
+
+
+if __name__ == "__main__":
+    main()
 ```
 
 ---
@@ -1654,7 +1598,7 @@ _(empty file)_
 
 ## `src/api/allergens.py`
 
-Size: 2,492 bytes
+Size: 3,157 bytes
 
 ```python
 """Allergen lookup and dish safety evaluation logic."""
@@ -1743,27 +1687,48 @@ def parse_allergens(raw_allergens: str) -> list[str]:
     return [item.strip() for item in raw_allergens.split(",") if item.strip()]
 
 
+def _iter_unique_allergens(user_allergens: Sequence[str]) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    seen_keys: set[str] = set()
+    for raw_item in user_allergens:
+        norm_key = normalize_allergen_key(raw_item)
+        if not norm_key or norm_key in seen_keys:
+            continue
+        seen_keys.add(norm_key)
+        items.append((raw_item, norm_key))
+    return items
+
+
 def evaluate_allergens(
     dish_class: str,
     user_allergens: Sequence[str],
     allergen_map: Mapping[str, Sequence[str]] = ALLERGENS,
 ) -> list[str]:
-    """Return allergen warnings for predicted dish class."""
+    """Return deduplicated allergen warnings for predicted dish class."""
     warnings: list[str] = []
-    for raw_item in user_allergens:
-        norm_key = normalize_allergen_key(raw_item)
-        if norm_key not in allergen_map:
-            warnings.append(f"Alerjen '{raw_item}' izlenen alerjenler listesinde bulunmuyor")
-        elif dish_class in allergen_map[norm_key]:
-            warnings.append(f"'{dish_class}' {raw_item} icerebilir")
+    for raw_item, norm_key in _iter_unique_allergens(user_allergens):
+        if norm_key in allergen_map and dish_class in allergen_map[norm_key]:
+            warnings.append(f"'{dish_class}' may contain {raw_item}")
     return warnings
+
+
+def find_unknown_allergens(
+    user_allergens: Sequence[str],
+    allergen_map: Mapping[str, Sequence[str]] = ALLERGENS,
+) -> list[str]:
+    """Return user-supplied allergens missing from the tracked allergen map."""
+    return [
+        raw_item
+        for raw_item, norm_key in _iter_unique_allergens(user_allergens)
+        if norm_key not in allergen_map
+    ]
 ```
 
 ---
 
 ## `src/api/main.py`
 
-Size: 4,053 bytes
+Size: 4,351 bytes
 
 ```python
 """ChefAI - FastAPI serving (predict + allergy check + Prometheus)."""
@@ -1781,12 +1746,12 @@ import torch
 from fastapi import FastAPI, File, UploadFile
 from PIL import Image
 from prometheus_fastapi_instrumentator import Instrumentator
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from src.api.allergens import (
     ALLERGENS,
     evaluate_allergens,
-    normalize_allergen_key,
+    find_unknown_allergens,
     parse_allergens,
 )
 from src.api.service import (
@@ -1803,6 +1768,7 @@ from src.models.model import get_device
 from src.utils import DEFAULT_CHECKPOINT_PATH
 
 MODEL: torch.nn.Module | None = None
+WEIGHTS_LOADED: bool = False
 MODEL_PATH = os.getenv("MODEL_PATH", str(DEFAULT_CHECKPOINT_PATH))
 IMAGE_SIZE = ModelConfig().image_size
 DEVICE = get_device()
@@ -1813,7 +1779,7 @@ IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage model lifecycle across FastAPI startup and shutdown."""
-    global MODEL, IDX_TO_CLASS_ACTIVE
+    global MODEL, WEIGHTS_LOADED, IDX_TO_CLASS_ACTIVE
     spec = ModelLoadSpec(
         model_path=Path(MODEL_PATH),
         cfg=ModelConfig(),
@@ -1822,13 +1788,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     model, idx_to_class, val_acc = initialize_model(spec)
     MODEL = model
+    WEIGHTS_LOADED = val_acc is not None
     IDX_TO_CLASS_ACTIVE = idx_to_class
-    if val_acc is not None:
+    if WEIGHTS_LOADED:
         print(f"[chefai-api] Model loaded: {spec.model_path} (val_acc={val_acc})")
     else:
         print(f"[chefai-api] WARNING: {spec.model_path} missing, using random weights")
     yield
     MODEL = None
+    WEIGHTS_LOADED = False
 
 
 app = FastAPI(title="ChefAI", version="1.0.0", lifespan=lifespan)
@@ -1850,6 +1818,7 @@ class AllergyCheck(BaseModel):
     confidence: float
     allergens: list[str]
     warnings: list[str]
+    unknown_allergens: list[str] = Field(default_factory=list)
     safe: bool
 
 
@@ -1871,16 +1840,13 @@ def _predict(img: Image.Image) -> Prediction:
     )
 
 
-def _normalize_allergen_key(key: str) -> str:
-    return normalize_allergen_key(key)
-
-
 @app.get("/health")
 async def health() -> dict[str, Any]:
     """Return service and model readiness status."""
     return {
         "status": "ok",
         "model_loaded": MODEL is not None,
+        "weights_loaded": WEIGHTS_LOADED,
         "device": str(DEVICE),
         "model_path": MODEL_PATH,
     }
@@ -1900,12 +1866,14 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> Al
     pred = await asyncio.to_thread(_predict, img)
     user_allergens = parse_allergens(allergens)
     warnings = evaluate_allergens(pred.class_name, user_allergens, allergen_map=ALLERGENS)
+    unknown_allergens = find_unknown_allergens(user_allergens, allergen_map=ALLERGENS)
     return AllergyCheck(
         class_name=pred.class_name,
         confidence=pred.confidence,
         allergens=user_allergens,
         warnings=warnings,
-        safe=len(warnings) == 0,
+        unknown_allergens=unknown_allergens,
+        safe=len(warnings) == 0 and len(unknown_allergens) == 0,
     )
 ```
 
@@ -1913,7 +1881,7 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> Al
 
 ## `src/api/service.py`
 
-Size: 3,976 bytes
+Size: 4,415 bytes
 
 ```python
 """Image validation, model loading, and inference services."""
@@ -1925,7 +1893,7 @@ import io
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import torch
 import torch.nn as nn
@@ -1936,6 +1904,7 @@ from src.models.config import ModelConfig
 from src.models.model import build_model, load_model_from_checkpoint
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_IMAGE_PIXELS = 4096 * 4096
 
 
 @dataclass(frozen=True)
@@ -1967,12 +1936,15 @@ class ModelLoadSpec:
 
 
 def _decode_rgb_bytes(data: bytes) -> Image.Image:
-    img = Image.open(io.BytesIO(data))
-    if img.mode != "RGB":
-        return img.convert("RGB")
-    # Force full pixel decode to catch corrupt uploads early
-    img.load()
-    return img
+    with Image.open(io.BytesIO(data)) as img:
+        w, h = img.size
+        if w <= 0 or h <= 0 or (w * h) > MAX_IMAGE_PIXELS:
+            raise ValueError(f"Image dimensions exceed allowed pixel limit: {w}x{h}")
+        if img.mode != "RGB":
+            return cast(Image.Image, img.convert("RGB"))
+        # Force full pixel decode before closing stream
+        img.load()
+        return cast(Image.Image, img.copy())
 
 
 async def decode_upload_image(
@@ -1981,18 +1953,18 @@ async def decode_upload_image(
 ) -> Image.Image:
     """Validate uploaded file and decode RGB image."""
     if file.content_type and not file.content_type.startswith("image/"):
-        raise HTTPException(400, "Gecersiz dosya turu (image/* bekleniyor)")
+        raise HTTPException(400, "Invalid file type (expected image/*)")
 
     data = await file.read(max_bytes + 1)
     if not data:
-        raise HTTPException(400, "Bos dosya")
+        raise HTTPException(400, "Empty file")
     if len(data) > max_bytes:
-        raise HTTPException(413, "Dosya boyutu cok buyuk (maksimum 10 MB)")
+        raise HTTPException(413, "File too large (max 10 MB)")
 
     try:
         return await asyncio.to_thread(_decode_rgb_bytes, data)
     except Exception as e:
-        raise HTTPException(400, f"Gorsel acilamadi: {e}") from e
+        raise HTTPException(400, f"Failed to decode image: {e}") from e
 
 
 @torch.inference_mode()
@@ -2003,20 +1975,24 @@ def predict_image(
 ) -> PredictionResult:
     """Run forward pass and return top-5 probabilities."""
     if model is None:
-        raise HTTPException(503, "Model yuklu degil")
+        raise HTTPException(503, "Model not loaded")
     if not isinstance(img, Image.Image):
-        raise HTTPException(400, f"Beklenen PIL Image, alinan: {type(img).__name__}")
+        raise HTTPException(400, f"Expected PIL Image, got: {type(img).__name__}")
 
     transformed = ctx.transform(img)
     if not isinstance(transformed, torch.Tensor):
-        raise HTTPException(500, f"TRANSFORM tensor dondurmedi: {type(transformed).__name__}")
+        raise HTTPException(500, f"Transform did not return tensor: {type(transformed).__name__}")
     if transformed.dim() != 3:
-        raise HTTPException(500, f"Beklenen (C,H,W), alinan: {tuple(transformed.shape)}")
+        raise HTTPException(500, f"Expected (C,H,W), got: {tuple(transformed.shape)}")
 
     tensor = transformed.unsqueeze(0).to(ctx.device)
     probs = model(tensor).softmax(dim=1)[0]
     top_k = min(5, int(probs.numel()))
     top5_probs, top5_idx = probs.topk(top_k)
+
+    missing_idx = [int(i) for i in top5_idx if int(i) not in ctx.idx_to_class]
+    if missing_idx:
+        raise HTTPException(500, f"Class mapping missing indices: {missing_idx}")
 
     top5: list[dict[str, Any]] = [
         {"class_name": ctx.idx_to_class[int(i)], "confidence": float(p)}
@@ -2053,7 +2029,7 @@ def initialize_model(spec: ModelLoadSpec) -> tuple[nn.Module, dict[int, str], st
 
 ## `src/data/01_download.py`
 
-Size: 26,721 bytes
+Size: 25,070 bytes
 
 ```python
 """Download class images up to the target count using icrawler engines.
@@ -2065,7 +2041,9 @@ Usage:
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from icrawler.builtin import (
     BaiduImageCrawler,
@@ -2081,8 +2059,7 @@ OUTPUT_DIR = RAW_DIR
 TARGET_COUNT = 220
 WAIT_SECONDS = 2.5
 
-# Tarih filtreleri: Google icin farkli yillar kullanilir (daha cesitli sonuclar)
-# (baslangic_yil, baslangic_ay, baslangic_gun), (bitis_yil, bitis_ay, bitis_gun)
+# Year ranges diversify Google search results
 DATE_FILTERS = [
     ((2020, 1, 1), (2020, 12, 31)),
     ((2021, 1, 1), (2021, 12, 31)),
@@ -2095,25 +2072,16 @@ ENGINES = {
     "google": True,
     "bing": True,
     "baidu": True,
-    # Flickr icrawler API key ister; FLICKR_API_KEY env yoksa sessizce 0 indirir.
-    # .env'e FLICKR_API_KEY ekledikten sonra True yap.
+    # Flickr requires FLICKR_API_KEY env var
     "flickr": False,
 }
 
-# -------------------------------------------------------------------
-# SELECTED CLASSES / SECILEN SINIFLAR
-# Bos birakilirsa TUM 30 sinif taranir.
-# -------------------------------------------------------------------
-SELECTED: list[str] = []  # bos = hepsi
+# Leave empty to scan all classes
+SELECTED: list[str] = []
 
-# -------------------------------------------------------------------
-# FOOD LIST / YEMEK LISTESI
-# Her yemek icin coklu dil ve coklu aci kullanilir.
-# -------------------------------------------------------------------
+# Multilingual query list per food class
 FOODS = {
-    # =================================================================
-    # CORBALAR
-    # =================================================================
+    # Soups
     "mercimek_corbasi": [
         "mercimek çorbası",
         "kırmızı mercimek",
@@ -2176,9 +2144,7 @@ FOODS = {
         "soupe poulet traditionnelle",
         "sopa pollo casera",
     ],
-    # =================================================================
-    # ANA YEMEK - ET VE TAVUK
-    # =================================================================
+    # Main dishes - meat & poultry
     "izgara_tavuk": [
         "ızgara tavuk",
         "tavuk göğsü ızgara",
@@ -2295,9 +2261,7 @@ FOODS = {
         "manti yogur casero",
         "manti yogurt tradizionale",
     ],
-    # =================================================================
-    # ANA YEMEK - SEBZE
-    # =================================================================
+    # Main dishes - vegetables
     "zeytinyagli_fasulye": [
         "zeytinyağlı fasulye",
         "yeşil fasulye zeytinyağlı",
@@ -2384,9 +2348,7 @@ FOODS = {
         "verduras horno caseras",
         "verdure forno",
     ],
-    # =================================================================
-    # HAMUR ISLERI
-    # =================================================================
+    # Pastries
     "pizza": [
         "pizza",
         "pizza margherita",
@@ -2480,9 +2442,7 @@ FOODS = {
         "gozleme turco casero",
         "gozleme turca",
     ],
-    # =================================================================
-    # PILAV VE MAKARNA
-    # =================================================================
+    # Rice & sides
     "pirinc_pilavi": [
         "pirinç pilavı",
         "şehriyeli pilav",
@@ -2569,9 +2529,7 @@ FOODS = {
         "mejillones caseros",
         "cozze tradizionali",
     ],
-    # =================================================================
-    # KAHVALTILIK
-    # =================================================================
+    # Breakfast
     "omlet": [
         "omlet",
         "peynirli omlet",
@@ -2636,9 +2594,7 @@ FOODS = {
         "homemade avocado toast",
         "healthy avocado toast",
     ],
-    # =================================================================
-    # TATLILAR
-    # =================================================================
+    # Desserts
     "kek": [
         "kek",
         "çikolatalı kek",
@@ -2727,7 +2683,7 @@ FOODS = {
 }
 
 def max_index(folder: Path) -> int:
-    """Klasordeki en buyuk sayisal dosya adi (ornek: 00123.jpg -> 123)."""
+    """Return highest numeric image stem in folder."""
     result = 0
     for p in folder.glob("*.*"):
         if p.suffix.lower() not in IMAGE_EXTENSIONS:
@@ -2740,10 +2696,7 @@ def max_index(folder: Path) -> int:
 
 
 def pick_date_filter(offset: int):
-    """
-    Offset'e gore tarih filtresi secer (dongu halinde).
-    Boylece ayni terim farkli yillarda aranir -> farkli sonuclar.
-    """
+    """Cycle through DATE_FILTERS by offset."""
     if not DATE_FILTERS:
         return None
     return DATE_FILTERS[offset % len(DATE_FILTERS)]
@@ -2812,7 +2765,7 @@ def download_flickr(folder: Path, query: str, count: int, offset: int):
         print(f"    Flickr ERROR: {e}")
 
 
-ENGINE_FUNCTIONS = {
+ENGINE_FUNCTIONS: dict[str, Callable[..., None]] = {
     "google": download_google,
     "bing": download_bing,
     "baidu": download_baidu,
@@ -2824,10 +2777,7 @@ ENGINE_FUNCTIONS = {
 # DOWNLOAD UNTIL TARGET
 # -------------------------------------------------------------------
 def download_until_target(folder: Path, queries: list, target: int, offset: int):
-    """
-    Her turda mevcut sayiyi kontrol eder.
-    Hedefe ulasirsa hemen durur, bir sonraki sinifa gecer.
-    """
+    """Crawl active engines until folder reaches target count."""
     if target <= 0:
         return
 
@@ -2866,7 +2816,7 @@ def download_until_target(folder: Path, queries: list, target: int, offset: int)
 
             engine_fn = ENGINE_FUNCTIONS[engine_name]
 
-            # Google icin tarih filtresi kullan
+            # Rotate date filter per Google query
             if engine_name == "google":
                 date_filter = pick_date_filter(idx)
                 engine_fn(folder, query, engine_share, offset + idx * 100000, date_filter)
@@ -2893,7 +2843,7 @@ def main():
     print(f"Output dir   : {OUTPUT_DIR}")
     print(f"Output exists: {OUTPUT_DIR.exists()}")
     print(f"Active engines: {[k for k, v in ENGINES.items() if v]}")
-    print(f"Selected classes: {len(SELECTED) if SELECTED else 'ALL (30)'}")
+    print(f"Selected classes: {len(SELECTED) if SELECTED else f'ALL ({len(FOODS)})'}")
     print(f"Target/class : {TARGET_COUNT}")
     print()
 
@@ -2960,7 +2910,7 @@ if __name__ == "__main__":
 
 ## `src/data/02_filter_broken.py`
 
-Size: 5,631 bytes
+Size: 5,763 bytes
 
 ```python
 """Detect and permanently delete corrupted or undersized (<200x200) images.
@@ -3088,6 +3038,7 @@ def main() -> None:
 
     csv_file = None
     csv_writer = None
+    csv_path: Path | None = None
     if not args.dry_run:
         if args.csv:
             csv_path = Path(args.csv)
@@ -3105,22 +3056,25 @@ def main() -> None:
     print(f"Mode   : {'DRY RUN' if args.dry_run else 'DELETE'} | Quick: {args.quick}\n")
 
     grand_total = {"total": 0, "ok": 0, "small": 0, "broken": 0, "missing": 0}
-    with ProcessPoolExecutor(max_workers=args.workers) as executor:
-        for class_dir in classes:
-            s = process_class(class_dir, args.dry_run, args.quick, executor, csv_writer)
-            for k in grand_total:
-                grand_total[k] += s[k]
-            print(
-                f"  {class_dir.name:<25} total={s['total']:>4} ok={s['ok']:>4} "
-                f"small={s['small']:>3} broken={s['broken']:>3} missing={s['missing']:>2}"
-            )
+    try:
+        with ProcessPoolExecutor(max_workers=args.workers) as executor:
+            for class_dir in classes:
+                s = process_class(class_dir, args.dry_run, args.quick, executor, csv_writer)
+                for k in grand_total:
+                    grand_total[k] += s[k]
+                print(
+                    f"  {class_dir.name:<25} total={s['total']:>4} ok={s['ok']:>4} "
+                    f"small={s['small']:>3} broken={s['broken']:>3} missing={s['missing']:>2}"
+                )
+    finally:
+        if csv_file is not None:
+            csv_file.close()
 
-    moved = grand_total["small"] + grand_total["broken"] + grand_total["missing"]
+    flagged = grand_total["small"] + grand_total["broken"] + grand_total["missing"]
     print("\n" + "=" * 60)
-    print(f"Total: {grand_total['total']} | OK: {grand_total['ok']} | Flagged: {moved}")
+    print(f"Total: {grand_total['total']} | OK: {grand_total['ok']} | Flagged: {flagged}")
 
-    if csv_file is not None:
-        csv_file.close()
+    if csv_path is not None:
         print(f"CSV report: {csv_path}")
 
 
@@ -3222,7 +3176,7 @@ if __name__ == "__main__":
 
 ## `src/data/04_trim.py`
 
-Size: 2,295 bytes
+Size: 2,390 bytes
 
 ```python
 """Move excess images beyond target per class from data/raw/ to data/extradata/.
@@ -3276,6 +3230,9 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="Report only without moving")
     args = parser.parse_args()
 
+    if args.target < 0:
+        raise ValueError(f"--target must be >= 0, got {args.target}")
+
     if not RAW_DIR.exists():
         print(f"ERROR: {RAW_DIR} does not exist.")
         return
@@ -3304,7 +3261,7 @@ if __name__ == "__main__":
 
 ## `src/data/06_split.py`
 
-Size: 2,492 bytes
+Size: 2,708 bytes
 
 ```python
 """Split data/raw/ classes into data/processed/{train,val,test}/ (25/25/50).
@@ -3343,16 +3300,21 @@ def split_class(class_dir: Path) -> dict[str, int]:
         "test": images[n_train + n_val :],
     }
 
+    copied_counts: dict[str, int] = {}
     for split_name, split_imgs in splits.items():
         dst_dir = PROCESSED_DIR / split_name / class_dir.name
+        copied = 0
         for img in split_imgs:
-            safe_copy(img, dst_dir)
+            if safe_copy(img, dst_dir) is None:
+                raise RuntimeError(f"Failed to copy {img} to {dst_dir}")
+            copied += 1
+        copied_counts[split_name] = copied
 
     return {
         "total": n,
-        "train": len(splits["train"]),
-        "val": len(splits["val"]),
-        "test": len(splits["test"]),
+        "train": copied_counts["train"],
+        "val": copied_counts["val"],
+        "test": copied_counts["test"],
     }
 
 
@@ -3399,7 +3361,7 @@ if __name__ == "__main__":
 
 ## `src/data/07_renumber.py`
 
-Size: 3,864 bytes
+Size: 3,860 bytes
 
 ```python
 """Sequentially renumber class images as 000001, 000002, ...
@@ -3414,6 +3376,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import uuid
 from pathlib import Path
 
 from src.utils import PROCESSED_DIR, RAW_DIR, SPLITS, count_images, list_class_dirs, list_images
@@ -3438,28 +3401,24 @@ def renumber_class(
     if actual_names == expected_names:
         return 0
 
-    temp_paths: list[Path] = []
+    run_token = uuid.uuid4().hex[:8]
+    staged: list[tuple[Path, Path]] = []
     for i, img in enumerate(images, 1):
-        temp_path = class_dir / f"_tmp_{i:0{pad}d}{img.suffix.lower()}"
+        temp_path = class_dir / f"_tmp_{run_token}_{i:0{pad}d}{img.suffix.lower()}"
+        if temp_path.exists():
+            raise FileExistsError(f"Temp target already exists: {temp_path}")
         if not dry_run:
-            try:
-                img.rename(temp_path)
-            except Exception as e:
-                print(f"  RENAME ERROR: {img.name}: {e}")
-                continue
-        temp_paths.append(temp_path)
+            img.rename(temp_path)
+        staged.append((temp_path, img))
 
     renamed = 0
-    for i, temp in enumerate(temp_paths, 1):
+    for i, (temp, _) in enumerate(staged, 1):
         final_path = class_dir / f"{prefix}{i:0{pad}d}{temp.suffix.lower()}"
         if not dry_run:
-            try:
-                temp.rename(final_path)
-                renamed += 1
-            except Exception as e:
-                print(f"  RENAME ERROR: {temp.name}: {e}")
-        else:
-            renamed += 1
+            if final_path.exists():
+                raise FileExistsError(f"Target already exists: {final_path}")
+            temp.rename(final_path)
+        renamed += 1
 
     return renamed
 
@@ -3896,7 +3855,7 @@ _(empty file)_
 
 ## `src/models/20_train.py`
 
-Size: 3,906 bytes
+Size: 4,364 bytes
 
 ```python
 """ChefAI model training CLI entrypoint.
@@ -3947,12 +3906,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def apply_cli_overrides(cfg: TrainConfig, args: argparse.Namespace) -> TrainOptions:
     """Apply CLI overrides onto TrainConfig and return TrainOptions."""
-    if args.epochs:
+    if args.epochs is not None:
+        if args.epochs < 1:
+            raise ValueError(f"--epochs must be >= 1, got {args.epochs}")
         cfg.epochs = args.epochs
-    if args.batch_size:
+    if args.batch_size is not None:
+        if args.batch_size < 1:
+            raise ValueError(f"--batch-size must be >= 1, got {args.batch_size}")
         cfg.batch_size = args.batch_size
-    if args.lr:
+    if args.lr is not None:
+        if args.lr <= 0:
+            raise ValueError(f"--lr must be > 0, got {args.lr}")
         cfg.learning_rate = args.lr
+    if args.freeze_epochs < 0:
+        raise ValueError(f"--freeze-epochs must be >= 0, got {args.freeze_epochs}")
     return TrainOptions(
         use_mixup=not args.no_mixup,
         use_ema=not args.no_ema,
@@ -4037,7 +4004,7 @@ if __name__ == "__main__":
 
 ## `src/models/21_evaluate.py`
 
-Size: 4,098 bytes
+Size: 4,203 bytes
 
 ```python
 """Test-set evaluation with 4-view TTA, classification report, and confusion matrix.
@@ -4121,7 +4088,8 @@ def main() -> None:
                 center_crop,
                 torch.flip(center_crop, dims=[3]),
             ]
-            probs_list = [model(v).softmax(dim=1) for v in views]
+            with torch.amp.autocast(device_type=device.type, enabled=device.type == "cuda"):
+                probs_list = [model(v).float().softmax(dim=1) for v in views]
             avg_probs = torch.stack(probs_list, dim=0).mean(dim=0)
 
             preds = avg_probs.argmax(dim=1)
@@ -4176,7 +4144,7 @@ if __name__ == "__main__":
 
 ## `src/models/22_explain.py`
 
-Size: 4,852 bytes
+Size: 5,446 bytes
 
 ```python
 """GradCAM explainability heatmap generator (CPU-friendly for low-VRAM GPUs).
@@ -4208,7 +4176,17 @@ class GradCAM:
         self.model = model
         self.activations: torch.Tensor | None = None
         self.gradients: torch.Tensor | None = None
-        target_layer.register_forward_hook(self._save_activation)
+        self._hook_handle = target_layer.register_forward_hook(self._save_activation)
+
+    def close(self) -> None:
+        """Detach forward hook to prevent memory leaks."""
+        self._hook_handle.remove()
+
+    def __enter__(self) -> GradCAM:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
 
     def _save_activation(
         self,
@@ -4250,6 +4228,9 @@ def main() -> None:
     parser.add_argument("--n-samples", type=int, default=8)
     args = parser.parse_args()
 
+    if args.n_samples < 1:
+        raise ValueError(f"--n-samples must be >= 1, got {args.n_samples}")
+
     device = get_device()
     print(f"Device: {device}")
 
@@ -4285,11 +4266,12 @@ def main() -> None:
     print(f"Generating GradCAM for {len(images)} samples")
 
     target_layer = get_target_layer(model)
-    gradcam = GradCAM(model, target_layer)
-    cam = gradcam.generate(images.to(device))
+    with GradCAM(model, target_layer) as gradcam:
+        cam = gradcam.generate(images.to(device))
 
+    target_size = (model_cfg.image_size, model_cfg.image_size)
     cam_resized = (
-        F.interpolate(cam.unsqueeze(1), size=(224, 224), mode="bilinear", align_corners=False)
+        F.interpolate(cam.unsqueeze(1), size=target_size, mode="bilinear", align_corners=False)
         .squeeze(1)
         .cpu()
         .numpy()
@@ -4299,25 +4281,29 @@ def main() -> None:
     n_rows = (n_plot + 3) // 4
     fig, axes = plt.subplots(n_rows * 2, 4, figsize=(16, 4 * n_rows * 2))
 
-    for i in range(n_plot):
-        row = (i // 4) * 2
-        col = i % 4
+    for idx in range(n_rows * 4):
+        row = (idx // 4) * 2
+        col = idx % 4
+        if idx >= n_plot:
+            axes[row, col].axis("off")
+            axes[row + 1, col].axis("off")
+            continue
 
-        img = images[i].cpu().permute(1, 2, 0).numpy()
+        img = images[idx].cpu().permute(1, 2, 0).numpy()
         img = (img - img.min()) / (img.max() - img.min() + 1e-8)
-        true_name = idx_to_class[int(labels[i].item())]
+        true_name = idx_to_class[int(labels[idx].item())]
 
         axes[row, col].imshow(img)
         axes[row, col].set_title(f"True: {true_name}", fontsize=8)
         axes[row, col].axis("off")
 
         axes[row + 1, col].imshow(img)
-        axes[row + 1, col].imshow(cam_resized[i], cmap="jet", alpha=0.5)
+        axes[row + 1, col].imshow(cam_resized[idx], cmap="jet", alpha=0.5)
         axes[row + 1, col].set_title("GradCAM attribution", fontsize=8)
         axes[row + 1, col].axis("off")
 
     plt.tight_layout()
-    out = MODELS_DIR / "shap_heatmap.png"
+    out = MODELS_DIR / "gradcam_heatmap.png"
     plt.savefig(out, dpi=100, bbox_inches="tight")
     plt.close(fig)
     print(f"\nGradCAM heatmap saved: {out}")
@@ -4331,7 +4317,7 @@ if __name__ == "__main__":
 
 ## `src/models/23_tune.py`
 
-Size: 4,385 bytes
+Size: 5,295 bytes
 
 ```python
 """Optuna hyperparameter optimization compatible with 2 GB VRAM GPUs.
@@ -4343,6 +4329,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gc
 import time
 
 import mlflow
@@ -4352,7 +4339,7 @@ from torch.amp import GradScaler
 from torch.optim import AdamW
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
-from src.models.config import CLASS_TO_IDX, MODELS_DIR, TrainConfig
+from src.models.config import CLASS_TO_IDX, MODELS_DIR, ModelConfig, TrainConfig
 from src.models.dataset import create_split_loader
 from src.models.engine import evaluate, set_seed, train_one_epoch
 from src.models.model import build_model, get_device
@@ -4367,52 +4354,72 @@ def objective(trial: optuna.Trial, cfg: TrainConfig, device: torch.device) -> fl
     batch_size = int(trial.suggest_categorical("batch_size", [4, 6, 8]))
     dropout = trial.suggest_float("dropout", 0.1, 0.4)
 
+    model_cfg = ModelConfig()
     set_seed(cfg.seed)
-    _, train_loader = create_split_loader(
-        cfg.data_dir,
-        "train",
-        CLASS_TO_IDX,
-        batch_size,
-        is_train=True,
-        num_workers=cfg.num_workers,
-        pin_memory=cfg.pin_memory,
-    )
-    _, val_loader = create_split_loader(
-        cfg.data_dir,
-        "val",
-        CLASS_TO_IDX,
-        batch_size,
-        is_train=False,
-        num_workers=cfg.num_workers,
-        pin_memory=cfg.pin_memory,
-    )
+    train_loader = None
+    val_loader = None
+    model = None
+    optimizer = None
+    scaler = None
 
-    model = build_model(pretrained=True, dropout=dropout).to(device)
-    criterion = torch.nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)
-    optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
-    scheduler = CosineAnnealingLR(optimizer, T_max=HPO_EPOCHS)
-    scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
-
-    best_val_acc = 0.0
-    for epoch in range(HPO_EPOCHS):
-        train_one_epoch(
-            model,
-            train_loader,
-            criterion,
-            optimizer,
-            scaler,
-            device,
-            cfg.grad_accum_steps,
-            use_mixup=True,
+    try:
+        _, train_loader = create_split_loader(
+            cfg.data_dir,
+            "train",
+            CLASS_TO_IDX,
+            batch_size,
+            is_train=True,
+            num_workers=cfg.num_workers,
+            pin_memory=cfg.pin_memory,
+            image_size=model_cfg.image_size,
         )
-        _, val_acc = evaluate(model, val_loader, criterion, device)
-        scheduler.step()
-        best_val_acc = max(best_val_acc, val_acc)
-        trial.report(val_acc, epoch)
-        if trial.should_prune():
-            raise optuna.TrialPruned()
+        _, val_loader = create_split_loader(
+            cfg.data_dir,
+            "val",
+            CLASS_TO_IDX,
+            batch_size,
+            is_train=False,
+            num_workers=cfg.num_workers,
+            pin_memory=cfg.pin_memory,
+            image_size=model_cfg.image_size,
+        )
 
-    return best_val_acc
+        model = build_model(
+            model_name=model_cfg.model_name,
+            num_classes=model_cfg.num_classes,
+            pretrained=True,
+            dropout=dropout,
+        ).to(device)
+        criterion = torch.nn.CrossEntropyLoss(label_smoothing=cfg.label_smoothing)
+        optimizer = AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+        scheduler = CosineAnnealingLR(optimizer, T_max=HPO_EPOCHS)
+        scaler = GradScaler(device.type) if cfg.mixed_precision and device.type == "cuda" else None
+
+        best_val_acc = 0.0
+        for epoch in range(HPO_EPOCHS):
+            train_one_epoch(
+                model,
+                train_loader,
+                criterion,
+                optimizer,
+                scaler,
+                device,
+                cfg.grad_accum_steps,
+                use_mixup=True,
+            )
+            _, val_acc = evaluate(model, val_loader, criterion, device)
+            scheduler.step()
+            best_val_acc = max(best_val_acc, val_acc)
+            trial.report(val_acc, epoch)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
+
+        return best_val_acc
+    finally:
+        del model, optimizer, scaler, train_loader, val_loader
+        gc.collect()
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
 
 def main() -> None:
@@ -4441,6 +4448,11 @@ def main() -> None:
             n_trials=args.n_trials,
             timeout=args.timeout,
         )
+
+        completed = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+        if not completed:
+            print("\nNo completed trials finished.")
+            return
 
         print(f"\nBest trial: {study.best_trial.number}")
         print(f"Best val_acc: {study.best_value:.4f}")
@@ -4483,14 +4495,15 @@ _(empty file)_
 
 ## `src/models/config.py`
 
-Size: 2,484 bytes
+Size: 2,602 bytes
 
 ```python
-"""ChefAI - Model konfigurasyonu."""
+"""ChefAI model and training configurations."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.utils import (
@@ -4563,13 +4576,13 @@ class ModelConfig:
 class TrainConfig:
     # Data
     data_dir: Path = PROCESSED_DIR
-    num_workers: int = 1  # RAM tasarrufu
-    pin_memory: bool = False  # 7.5GB RAM'de pin_mem swap'e iter, kapat
+    num_workers: int = 1  # Keep low to save RAM
+    pin_memory: bool = False  # Avoid swap pressure on low-RAM hosts
 
     # Training
     epochs: int = 50
     batch_size: int = 8
-    grad_accum_steps: int = 4  # efektif batch = 32
+    grad_accum_steps: int = 4  # Effective batch size = 32
     learning_rate: float = 1e-3
     weight_decay: float = 1e-5
     label_smoothing: float = 0.1
@@ -4583,7 +4596,9 @@ class TrainConfig:
     checkpoint_name: str = DEFAULT_CHECKPOINT_PATH.name
 
     # MLflow
-    mlflow_tracking_uri: str = "http://localhost:5000"
+    mlflow_tracking_uri: str = field(
+        default_factory=lambda: os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    )
     mlflow_experiment: str = "chefai-food-classification"
     mlflow_run_name: str = ""
 
@@ -4599,10 +4614,10 @@ class TrainConfig:
 
 ## `src/models/dataset.py`
 
-Size: 3,925 bytes
+Size: 3,929 bytes
 
 ```python
-"""ChefAI - PyTorch Dataset ve transform'lar."""
+"""PyTorch Dataset and image transforms."""
 
 from __future__ import annotations
 
@@ -4662,7 +4677,7 @@ class FoodDataset(Dataset):
         self.samples: list[tuple[Path, int]] = []
 
         if not self.root.exists():
-            raise FileNotFoundError(f"Split bulunamadi: {self.root}")
+            raise FileNotFoundError(f"Split directory not found: {self.root}")
 
         for class_name, label in class_to_idx.items():
             class_dir = self.root / class_name
@@ -4727,7 +4742,7 @@ def create_split_loader(
 
 ## `src/models/engine.py`
 
-Size: 7,154 bytes
+Size: 7,564 bytes
 
 ```python
 """Shared training and evaluation loops, MixUp/CutMix, and EMA helpers."""
@@ -4800,8 +4815,8 @@ def update_ema(
     """Update exponential moving average weights with a smooth warmup decay."""
     decay = min(decay_max, 0.9 + 0.099 * min(1.0, global_step / 500.0))
     with torch.no_grad():
-        ema_params = list(ema_model.parameters())
-        model_params = list(model.parameters())
+        ema_params: tuple[torch.Tensor, ...] = tuple(ema_model.parameters())
+        model_params: tuple[torch.Tensor, ...] = tuple(model.parameters())
         if ema_params:
             # Batch parameter updates into fused multi-tensor kernels
             torch._foreach_mul_(ema_params, decay)
@@ -4833,12 +4848,27 @@ def train_one_epoch(
     else:
         freeze_batchnorm(model, freeze_momentum=False)
 
+    accum_steps = max(1, accum_steps)
     # Accumulate metrics on device to avoid per-batch GPU sync stalls
     running_loss = torch.zeros((), device=device, dtype=torch.float64)
     running_correct = torch.zeros((), device=device, dtype=torch.float64)
     total = 0
     optimizer.zero_grad(set_to_none=True)
     num_batches = len(loader)
+    has_pending_grads = False
+
+    def _step_optimizer() -> None:
+        nonlocal global_step, has_pending_grads
+        if scaler is not None:
+            scaler.step(optimizer)
+            scaler.update()
+        else:
+            optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+        has_pending_grads = False
+        if ema_model is not None:
+            update_ema(ema_model, model, global_step=global_step)
+            global_step += 1
 
     for step, (images, labels) in enumerate(loader):
         if (labels < 0).any():
@@ -4868,19 +4898,11 @@ def train_one_epoch(
             scaler.scale(loss).backward()
         else:
             loss.backward()
+        has_pending_grads = True
 
         is_last = (step + 1) == num_batches
         if (step + 1) % accum_steps == 0 or is_last:
-            if scaler is not None:
-                scaler.step(optimizer)
-                scaler.update()
-            else:
-                optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
-
-            if ema_model is not None:
-                update_ema(ema_model, model, global_step=global_step)
-                global_step += 1
+            _step_optimizer()
 
         with torch.no_grad():
             batch_n = images.size(0)
@@ -4894,6 +4916,9 @@ def train_one_epoch(
             else:
                 running_correct += (preds == labels).sum()
             total += int(batch_n)
+
+    if has_pending_grads:
+        _step_optimizer()
 
     total_loss = float(running_loss.item())
     correct = float(running_correct.item())
@@ -4923,8 +4948,9 @@ def evaluate(
         images = images.to(device, non_blocking=True)
         labels = labels.to(device, non_blocking=True)
 
-        logits = model(images)
-        loss = criterion(logits, labels)
+        with autocast(device_type=device.type, enabled=device.type == "cuda"):
+            logits = model(images)
+        loss = criterion(logits.float(), labels)
         batch_n = images.size(0)
         running_loss += loss.detach() * batch_n
         running_correct += (logits.argmax(dim=1) == labels).sum()
@@ -4939,10 +4965,10 @@ def evaluate(
 
 ## `src/models/model.py`
 
-Size: 4,276 bytes
+Size: 4,581 bytes
 
 ```python
-"""ChefAI - EfficientNetV2-B0 model tanimi."""
+"""EfficientNetV2-B0 model definition and checkpoint helpers."""
 
 from __future__ import annotations
 
@@ -5046,8 +5072,8 @@ def load_checkpoint_dict(
     path: Path,
     map_location: str | torch.device = "cpu",
 ) -> dict[str, Any]:
-    """Load and validate checkpoint dictionary from path."""
-    ckpt = torch.load(path, map_location=map_location, weights_only=False)
+    """Load and validate checkpoint dictionary safely from path."""
+    ckpt = torch.load(path, map_location=map_location, weights_only=True)
     if not isinstance(ckpt, dict):
         raise ValueError(f"Invalid checkpoint format in {path}: expected dict")
     return ckpt
@@ -5061,13 +5087,20 @@ def load_model_from_checkpoint(
 ) -> tuple[nn.Module, list[str], dict[str, Any]]:
     """Load eval-ready model and class list from checkpoint."""
     ckpt = load_checkpoint_dict(path, map_location=device)
+    if "model_state" not in ckpt:
+        raise ValueError(f"Checkpoint missing 'model_state': {path}")
+
     ckpt_classes = ckpt.get("classes")
     if isinstance(ckpt_classes, list) and ckpt_classes:
         classes = [str(c) for c in ckpt_classes]
         num_classes = len(classes)
     else:
         classes = list(fallback_classes)
-        num_classes = int(ckpt.get("num_classes", model_cfg.num_classes))
+        num_classes = int(ckpt.get("num_classes", len(classes)))
+        if num_classes != len(classes):
+            raise ValueError(
+                f"Class count mismatch in {path}: checkpoint={num_classes}, fallback={len(classes)}"
+            )
 
     model = build_model(
         model_name=model_cfg.model_name,
@@ -5083,7 +5116,7 @@ def load_model_from_checkpoint(
 
 ## `src/models/trainer.py`
 
-Size: 14,653 bytes
+Size: 14,795 bytes
 
 ```python
 """Modular training orchestration and injectable tracking abstractions."""
@@ -5236,8 +5269,8 @@ class _LoopState:
     scheduler: LRScheduler
     scaler: GradScaler | None
     swa_model: AveragedModel | None = None
-    best_val_acc: float = 0.0
-    best_train_acc: float = 0.0
+    best_val_acc: float = -1.0
+    best_train_acc: float = -1.0
     patience_counter: int = 0
     global_step: int = 0
 
@@ -5354,9 +5387,7 @@ def _init_loop_state(ctx: TrainingContext) -> _LoopState:
         dropout=ctx.model_cfg.dropout,
     ).to(ctx.device)
 
-    ema_model = (
-        build_ema_model(model, ctx.model_cfg, ctx.device) if ctx.options.use_ema else None
-    )
+    ema_model = build_ema_model(model, ctx.model_cfg, ctx.device) if ctx.options.use_ema else None
     criterion = nn.CrossEntropyLoss(label_smoothing=ctx.cfg.label_smoothing)
     optimizer = AdamW(
         model.parameters(),
@@ -5459,12 +5490,13 @@ def _run_epoch_step(ctx: TrainingContext, state: _LoopState, epoch: int) -> bool
         step=epoch,
     )
 
-    swa_start = ctx.cfg.epochs - 10
-    if epoch == swa_start:
-        state.swa_model = AveragedModel(val_model)
-        print(f"SWA started (epoch {epoch + 1})")
-    elif epoch > swa_start and state.swa_model is not None:
-        state.swa_model.update_parameters(val_model)
+    if ctx.cfg.epochs > 10:
+        swa_start = max(ctx.options.freeze_epochs + 1, ctx.cfg.epochs - 10)
+        if epoch == swa_start:
+            state.swa_model = AveragedModel(val_model)
+            print(f"SWA started (epoch {epoch + 1})")
+        elif epoch > swa_start and state.swa_model is not None:
+            state.swa_model.update_parameters(val_model)
 
     is_improvement, is_tie_break = evaluate_improvement(
         AccMetrics(val_acc=val_acc, train_acc=train_acc),
@@ -5496,12 +5528,13 @@ def _run_epoch_step(ctx: TrainingContext, state: _LoopState, epoch: int) -> bool
 
 
 def _finalize_swa(ctx: TrainingContext, state: _LoopState) -> float:
-    if state.swa_model is None:
+    if state.swa_model is None or len(ctx.train_loader) == 0:
         return state.best_val_acc
 
     print("Updating SWA BatchNorm statistics...")
     update_bn(ctx.train_loader, state.swa_model, device=ctx.device)
-    _, swa_val_acc = evaluate(state.swa_model, ctx.val_loader, state.criterion, ctx.device)
+    _, raw_swa_acc = evaluate(state.swa_model, ctx.val_loader, state.criterion, ctx.device)
+    swa_val_acc = float(raw_swa_acc)
     print(f"SWA val_acc: {swa_val_acc:.4f}")
     if swa_val_acc > state.best_val_acc:
         save_checkpoint(
@@ -5685,7 +5718,7 @@ _(empty file)_
 
 ## `tests/test_api.py`
 
-Size: 2,909 bytes
+Size: 3,835 bytes
 
 ```python
 from __future__ import annotations
@@ -5701,6 +5734,7 @@ from PIL import Image
 from starlette.datastructures import Headers
 
 from src.api import main as api_main
+from src.api.allergens import normalize_allergen_key
 
 
 class _StubModel(nn.Module):
@@ -5736,7 +5770,7 @@ def _sample_jpeg_bytes() -> bytes:
     ],
 )
 def test_normalize_allergen_key(raw_key: str, expected: str) -> None:
-    assert api_main._normalize_allergen_key(raw_key) == expected
+    assert normalize_allergen_key(raw_key) == expected
 
 
 def test_load_image_rejects_invalid_and_oversized() -> None:
@@ -5776,30 +5810,164 @@ def test_predict_and_check_allergy(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert safe_res.safe is True
     assert safe_res.warnings == []
+    assert safe_res.unknown_allergens == []
+
+    unknown_res = asyncio.run(
+        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="kivi")
+    )
+    assert unknown_res.safe is False
+    assert unknown_res.warnings == []
+    assert unknown_res.unknown_allergens == ["kivi"]
+
+
+def test_health_reports_weights_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_main, "MODEL", _StubModel(target_idx=0, num_classes=3))
+    monkeypatch.setattr(api_main, "WEIGHTS_LOADED", False)
+    status_fallback = asyncio.run(api_main.health())
+    assert status_fallback["status"] == "ok"
+    assert status_fallback["model_loaded"] is True
+    assert status_fallback["weights_loaded"] is False
+
+    monkeypatch.setattr(api_main, "WEIGHTS_LOADED", True)
+    status_ready = asyncio.run(api_main.health())
+    assert status_ready["weights_loaded"] is True
+```
+
+---
+
+## `tests/test_models.py`
+
+Size: 3,825 bytes
+
+```python
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import torch
+from torch.utils.data import DataLoader, TensorDataset
+
+from src.models.config import ModelConfig, TrainConfig
+from src.models.engine import evaluate, mix_batch, train_one_epoch
+from src.models.model import (
+    build_model,
+    load_model_from_checkpoint,
+    save_checkpoint,
+)
+from src.models.trainer import (
+    AccMetrics,
+    NullTracker,
+    TrainingContext,
+    TrainOptions,
+    evaluate_improvement,
+    run_training,
+)
+
+
+def test_save_and_load_checkpoint(tmp_path: Path) -> None:
+    classes = ["baklava", "borek", "kofte", "pizza"]
+    cfg = ModelConfig(num_classes=len(classes), pretrained=False, image_size=64)
+    model = build_model(
+        model_name=cfg.model_name,
+        num_classes=cfg.num_classes,
+        pretrained=False,
+    )
+    ckpt_path = tmp_path / "model.pt"
+    save_checkpoint(ckpt_path, model, epoch=2, val_acc=0.85, train_acc=0.90, classes=classes)
+
+    loaded, loaded_classes, ckpt = load_model_from_checkpoint(
+        ckpt_path, cfg, classes, torch.device("cpu")
+    )
+    assert loaded_classes == classes
+    assert ckpt["val_acc"] == pytest.approx(0.85)
+    out = loaded(torch.randn(1, 3, 64, 64))
+    assert out.shape == (1, len(classes))
+
+
+def test_mix_batch_preserves_shape() -> None:
+    images = torch.randn(4, 3, 32, 32)
+    labels = torch.tensor([0, 1, 2, 3])
+
+    plain_x, plain_y, info = mix_batch(images, labels, use_mixup=False, use_cutmix=False)
+    assert info is None
+    assert torch.equal(plain_x, images)
+    assert torch.equal(plain_y, labels)
+
+    mixed_x, _, mix_info = mix_batch(images, labels, use_mixup=True, use_cutmix=True)
+    assert mix_info is not None
+    assert mixed_x.shape == images.shape
+
+
+def test_evaluate_improvement_tie_break() -> None:
+    best = AccMetrics(val_acc=0.80, train_acc=0.70)
+    assert evaluate_improvement(AccMetrics(val_acc=0.85, train_acc=0.60), best) == (True, False)
+    assert evaluate_improvement(AccMetrics(val_acc=0.80, train_acc=0.75), best) == (False, True)
+    assert evaluate_improvement(AccMetrics(val_acc=0.75, train_acc=0.90), best) == (False, False)
+
+
+def test_train_one_epoch_and_run_training(tmp_path: Path) -> None:
+    classes = ["baklava", "borek", "kofte", "pizza"]
+    images = torch.randn(8, 3, 64, 64)
+    labels = torch.tensor([0, 1, 2, 3, 0, 1, 2, 3])
+    loader: DataLoader[tuple[torch.Tensor, torch.Tensor]] = DataLoader(
+        TensorDataset(images, labels),
+        batch_size=4,
+    )
+
+    model_cfg = ModelConfig(num_classes=len(classes), pretrained=False, image_size=64)
+    train_cfg = TrainConfig(
+        epochs=2,
+        batch_size=4,
+        grad_accum_steps=1,
+        mixed_precision=False,
+        output_dir=tmp_path,
+        checkpoint_name="best_test.pt",
+    )
+    ctx = TrainingContext(
+        cfg=train_cfg,
+        model_cfg=model_cfg,
+        options=TrainOptions(use_mixup=False, use_ema=True, freeze_epochs=1),
+        device=torch.device("cpu"),
+        train_loader=loader,
+        val_loader=loader,
+        classes=classes,
+        tracker=NullTracker(),
+    )
+    best_acc = run_training(ctx)
+    assert 0.0 <= best_acc <= 1.0
+    assert (tmp_path / "best_test.pt").exists()
+
+    model = build_model(model_cfg.model_name, num_classes=len(classes), pretrained=False)
+    criterion = torch.nn.CrossEntropyLoss()
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
+    loss, acc, step = train_one_epoch(
+        model,
+        loader,
+        criterion,
+        opt,
+        scaler=None,
+        device=torch.device("cpu"),
+        accum_steps=1,
+        use_mixup=False,
+    )
+    val_loss, val_acc = evaluate(model, loader, criterion, torch.device("cpu"))
+    assert loss >= 0.0 and val_loss >= 0.0
+    assert 0.0 <= acc <= 1.0 and 0.0 <= val_acc <= 1.0
+    assert step == 0
 ```
 
 ---
 
 ## `tests/test_smoke.py`
 
-Size: 370 bytes
+Size: 115 bytes
 
 ```python
-"""
-ChefAI - Temel smoke test.
-
-Amac: CI'da pytest'in bos test seti ile hata vermesini engellemek.
-Model asamasi ilerledikce gercek testler bu klasore eklenecek.
-"""
-
-
-def test_smoke() -> None:
-    """Proje iskeleti saglikli mi?"""
-    assert True
+from __future__ import annotations
 
 
 def test_src_importable() -> None:
-    """src paketi import edilebilmeli."""
     import src
 
     assert src is not None
@@ -5873,7 +6041,7 @@ _(Content was not included by reta export)_
 
 ## `Makefile.bak`
 
-Size: 14,993 bytes
+Size: 2,545 bytes
 
 _(Content was not included by reta export)_
 
@@ -5889,7 +6057,7 @@ _(Content was not included by reta export)_
 
 ## `src/data/__pycache__/02_filter_broken.cpython-312.pyc`
 
-Size: 8,502 bytes
+Size: 8,401 bytes
 
 _(Content was not included by reta export)_
 
@@ -5897,7 +6065,7 @@ _(Content was not included by reta export)_
 
 ## `src/data/__pycache__/03_deduplicate.cpython-312.pyc`
 
-Size: 4,031 bytes
+Size: 3,855 bytes
 
 _(Content was not included by reta export)_
 
@@ -5905,7 +6073,7 @@ _(Content was not included by reta export)_
 
 ## `src/data/__pycache__/04_trim.cpython-312.pyc`
 
-Size: 3,812 bytes
+Size: 3,721 bytes
 
 _(Content was not included by reta export)_
 
@@ -5913,7 +6081,7 @@ _(Content was not included by reta export)_
 
 ## `src/data/__pycache__/06_split.cpython-312.pyc`
 
-Size: 4,234 bytes
+Size: 4,115 bytes
 
 _(Content was not included by reta export)_
 
@@ -5921,7 +6089,7 @@ _(Content was not included by reta export)_
 
 ## `src/data/__pycache__/07_renumber.cpython-312.pyc`
 
-Size: 6,227 bytes
+Size: 5,953 bytes
 
 _(Content was not included by reta export)_
 
@@ -5953,7 +6121,7 @@ _(Content was not included by reta export)_
 
 ## `src/models/__pycache__/config.cpython-312.pyc`
 
-Size: 3,687 bytes
+Size: 4,029 bytes
 
 _(Content was not included by reta export)_
 
@@ -5961,7 +6129,15 @@ _(Content was not included by reta export)_
 
 ## `src/models/__pycache__/dataset.cpython-312.pyc`
 
-Size: 4,447 bytes
+Size: 5,806 bytes
+
+_(Content was not included by reta export)_
+
+---
+
+## `src/models/__pycache__/engine.cpython-312.pyc`
+
+Size: 11,219 bytes
 
 _(Content was not included by reta export)_
 
@@ -5969,7 +6145,15 @@ _(Content was not included by reta export)_
 
 ## `src/models/__pycache__/model.cpython-312.pyc`
 
-Size: 1,661 bytes
+Size: 7,033 bytes
+
+_(Content was not included by reta export)_
+
+---
+
+## `src/models/__pycache__/trainer.cpython-312.pyc`
+
+Size: 22,115 bytes
 
 _(Content was not included by reta export)_
 
@@ -5977,7 +6161,7 @@ _(Content was not included by reta export)_
 
 ## `data/`
 
-Size: 2,619,582,157 bytes
+Size: 3,760,820,478 bytes
 
 _(Directory content was not included by reta export)_
 
@@ -5985,7 +6169,7 @@ _(Directory content was not included by reta export)_
 
 ## `exports/`
 
-Size: 168,874 bytes
+Size: 177,035 bytes
 
 _(Directory content was not included by reta export)_
 

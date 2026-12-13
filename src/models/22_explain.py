@@ -154,7 +154,7 @@ def main() -> None:
         axes[row + 1, col].axis("off")
 
     plt.tight_layout()
-    out = MODELS_DIR / "shap_heatmap.png"
+    out = MODELS_DIR / "gradcam_heatmap.png"
     plt.savefig(out, dpi=100, bbox_inches="tight")
     plt.close(fig)
     print(f"\nGradCAM heatmap saved: {out}")

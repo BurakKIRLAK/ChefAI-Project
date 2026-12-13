@@ -1,8 +1,9 @@
-"""ChefAI - Model konfigurasyonu."""
+"""ChefAI model and training configurations."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.utils import (
@@ -75,13 +76,13 @@ class ModelConfig:
 class TrainConfig:
     # Data
     data_dir: Path = PROCESSED_DIR
-    num_workers: int = 1  # RAM tasarrufu
-    pin_memory: bool = False  # 7.5GB RAM'de pin_mem swap'e iter, kapat
+    num_workers: int = 1  # Keep low to save RAM
+    pin_memory: bool = False  # Avoid swap pressure on low-RAM hosts
 
     # Training
     epochs: int = 50
     batch_size: int = 8
-    grad_accum_steps: int = 4  # efektif batch = 32
+    grad_accum_steps: int = 4  # Effective batch size = 32
     learning_rate: float = 1e-3
     weight_decay: float = 1e-5
     label_smoothing: float = 0.1
@@ -95,7 +96,9 @@ class TrainConfig:
     checkpoint_name: str = DEFAULT_CHECKPOINT_PATH.name
 
     # MLflow
-    mlflow_tracking_uri: str = "http://localhost:5000"
+    mlflow_tracking_uri: str = field(
+        default_factory=lambda: os.getenv("MLFLOW_TRACKING_URI", "http://localhost:5000")
+    )
     mlflow_experiment: str = "chefai-food-classification"
     mlflow_run_name: str = ""
 

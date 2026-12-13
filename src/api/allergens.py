@@ -84,6 +84,18 @@ def parse_allergens(raw_allergens: str) -> list[str]:
     return [item.strip() for item in raw_allergens.split(",") if item.strip()]
 
 
+def _iter_unique_allergens(user_allergens: Sequence[str]) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    seen_keys: set[str] = set()
+    for raw_item in user_allergens:
+        norm_key = normalize_allergen_key(raw_item)
+        if not norm_key or norm_key in seen_keys:
+            continue
+        seen_keys.add(norm_key)
+        items.append((raw_item, norm_key))
+    return items
+
+
 def evaluate_allergens(
     dish_class: str,
     user_allergens: Sequence[str],
@@ -91,14 +103,19 @@ def evaluate_allergens(
 ) -> list[str]:
     """Return deduplicated allergen warnings for predicted dish class."""
     warnings: list[str] = []
-    seen_keys: set[str] = set()
-    for raw_item in user_allergens:
-        norm_key = normalize_allergen_key(raw_item)
-        if not norm_key or norm_key in seen_keys:
-            continue
-        seen_keys.add(norm_key)
-        if norm_key not in allergen_map:
-            warnings.append(f"Alerjen '{raw_item}' izlenen alerjenler listesinde bulunmuyor")
-        elif dish_class in allergen_map[norm_key]:
-            warnings.append(f"'{dish_class}' {raw_item} icerebilir")
+    for raw_item, norm_key in _iter_unique_allergens(user_allergens):
+        if norm_key in allergen_map and dish_class in allergen_map[norm_key]:
+            warnings.append(f"'{dish_class}' may contain {raw_item}")
     return warnings
+
+
+def find_unknown_allergens(
+    user_allergens: Sequence[str],
+    allergen_map: Mapping[str, Sequence[str]] = ALLERGENS,
+) -> list[str]:
+    """Return user-supplied allergens missing from the tracked allergen map."""
+    return [
+        raw_item
+        for raw_item, norm_key in _iter_unique_allergens(user_allergens)
+        if norm_key not in allergen_map
+    ]

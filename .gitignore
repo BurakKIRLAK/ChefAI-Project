@@ -89,21 +89,21 @@ monitoring/reports/
 
 # Export
 project_export.txt
+exports/
 
-# Kisisel kontrol scripti
+# Local helper scripts
 check_project.sh
 export.py
-Makefile
 
 # Suspicious data
 data/suspicious/
 data/reports/
 
-# Buyuk veri arsivleri
+# Large data archives
 data/*.zip
 data/*.tar.gz
 data/*.7z
 
-# PDF'ler (ders materyali)
+# Course PDF materials
 docs/*.pdf
 data/removed_v1/

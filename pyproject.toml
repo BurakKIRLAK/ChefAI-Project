@@ -2,7 +2,7 @@
 name = "chefai"
 version = "1.0.0"
 description = "ChefAI - Food recognition + allergy warning system"
-authors = [{name = "Eray", email = "eray@example.com"}]
+authors = [{name = "Eray", email = "eraygunlu1@gmail.com"}]
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -11,6 +11,7 @@ from PIL import Image
 from starlette.datastructures import Headers
 
 from src.api import main as api_main
+from src.api.allergens import normalize_allergen_key
 
 
 class _StubModel(nn.Module):
@@ -46,7 +47,7 @@ def _sample_jpeg_bytes() -> bytes:
     ],
 )
 def test_normalize_allergen_key(raw_key: str, expected: str) -> None:
-    assert api_main._normalize_allergen_key(raw_key) == expected
+    assert normalize_allergen_key(raw_key) == expected
 
 
 def test_load_image_rejects_invalid_and_oversized() -> None:
@@ -86,3 +87,24 @@ def test_predict_and_check_allergy(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert safe_res.safe is True
     assert safe_res.warnings == []
+    assert safe_res.unknown_allergens == []
+
+    unknown_res = asyncio.run(
+        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="kivi")
+    )
+    assert unknown_res.safe is False
+    assert unknown_res.warnings == []
+    assert unknown_res.unknown_allergens == ["kivi"]
+
+
+def test_health_reports_weights_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api_main, "MODEL", _StubModel(target_idx=0, num_classes=3))
+    monkeypatch.setattr(api_main, "WEIGHTS_LOADED", False)
+    status_fallback = asyncio.run(api_main.health())
+    assert status_fallback["status"] == "ok"
+    assert status_fallback["model_loaded"] is True
+    assert status_fallback["weights_loaded"] is False
+
+    monkeypatch.setattr(api_main, "WEIGHTS_LOADED", True)
+    status_ready = asyncio.run(api_main.health())
+    assert status_ready["weights_loaded"] is True

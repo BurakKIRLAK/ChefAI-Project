@@ -155,9 +155,9 @@ def main() -> None:
         if csv_file is not None:
             csv_file.close()
 
-    moved = grand_total["small"] + grand_total["broken"] + grand_total["missing"]
+    flagged = grand_total["small"] + grand_total["broken"] + grand_total["missing"]
     print("\n" + "=" * 60)
-    print(f"Total: {grand_total['total']} | OK: {grand_total['ok']} | Flagged: {moved}")
+    print(f"Total: {grand_total['total']} | OK: {grand_total['ok']} | Flagged: {flagged}")
 
     if csv_path is not None:
         print(f"CSV report: {csv_path}")

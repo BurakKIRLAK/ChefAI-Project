@@ -1,11 +1,7 @@
-"""
-En iyi dogruluk oranlarini gosterir:
-  1. Local checkpoint (models/best_model.pt)
-  2. MLflow top runs
+"""Inspect best local checkpoint and top MLflow runs.
 
-Kullanim:
+Usage:
     poetry run python scripts/best_acc.py
-    veya
     make best-acc
 """
 
@@ -34,7 +30,7 @@ if CHECKPOINT.exists():
     except Exception as e:
         print(f"  ERROR: {e}")
 else:
-    print("  NOT FOUND (henuz egitim yapilmamis)")
+    print("  NOT FOUND (no checkpoint saved yet)")
 
 print()
 print("=== MLflow top 5 runs ===")
@@ -44,7 +40,7 @@ try:
     client = MlflowClient(CFG.mlflow_tracking_uri)
     exp = client.get_experiment_by_name(CFG.mlflow_experiment)
     if exp is None:
-        print("  (experiment bulunamadi - henuz egitim yok)")
+        print("  (experiment not found)")
     else:
         runs = client.search_runs(
             [exp.experiment_id],
@@ -52,7 +48,7 @@ try:
             max_results=5,
         )
         if not runs:
-            print("  (run bulunamadi)")
+            print("  (no runs found)")
         else:
             for i, r in enumerate(runs, 1):
                 acc = r.data.metrics.get("best_val_acc", 0)
@@ -60,4 +56,4 @@ try:
                 rid = r.info.run_id[:8]
                 print(f"  {i}. {rid} | best_val_acc={acc * 100:.2f}% | {status}")
 except Exception:
-    print("  MLflow erisilemedi (make docker-up calistir)")
+    print("  MLflow unreachable (run `make docker-up`)")
