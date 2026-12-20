@@ -19,6 +19,7 @@ from src.api.allergens import (
     evaluate_allergens,
     normalize_allergen_key,
 )
+from src.api.nutrition import NUTRITION_CATALOG
 from src.api.recipes import RECIPES
 from src.models.config import FALLBACK_CLASSES
 
@@ -149,6 +150,9 @@ def test_root_ui_and_static_assets_served() -> None:
     assert root_res.status_code == 200
     assert "text/html" in root_res.headers["content-type"]
     assert "ChefAI" in root_res.text
+    assert "Analyze Dish" in root_res.text
+    assert "Calorie Tracker" in root_res.text
+    assert "Dish Library" in root_res.text
 
     css_res = client.get("/static/styles.css")
     assert css_res.status_code == 200
@@ -159,9 +163,12 @@ def test_root_ui_and_static_assets_served() -> None:
     assert "javascript" in js_res.headers["content-type"]
 
 
-def test_all_30_classes_have_complete_turkish_recipes() -> None:
+def test_all_30_classes_have_complete_english_recipes_and_math_consistent_nutrition() -> None:
     assert set(RECIPES.keys()) == set(FALLBACK_CLASSES)
-    for cls, recipe in RECIPES.items():
+    assert set(NUTRITION_CATALOG.keys()) == set(FALLBACK_CLASSES)
+
+    for cls in FALLBACK_CLASSES:
+        recipe = RECIPES[cls]
         assert recipe["display_name"].strip(), f"Empty display_name for {cls}"
         assert recipe["description"].strip(), f"Empty description for {cls}"
         assert recipe["prep_time_min"] > 0
@@ -169,22 +176,66 @@ def test_all_30_classes_have_complete_turkish_recipes() -> None:
         assert len(recipe["ingredients"]) >= 3
         assert len(recipe["steps"]) >= 4
 
+        nutr = NUTRITION_CATALOG[cls]
+        breakdown = nutr["ingredients_breakdown"]
+        assert len(breakdown) >= 2, f"Too few ingredients in nutrition for {cls}"
+        assert nutr["serving_size_g"] > 0
+        assert nutr["calories_kcal"] > 0
+        sum_g = sum(item["amount_g"] for item in breakdown)
+        sum_kcal = sum(item["calories_kcal"] for item in breakdown)
+        assert int(round(sum_g)) == nutr["serving_size_g"], f"Weight mismatch for {cls}"
+        assert abs(sum_kcal - nutr["calories_kcal"]) <= 1.5, f"Kcal mismatch for {cls}"
 
-def test_dishes_and_recipes_endpoints() -> None:
+
+def test_dishes_recipes_and_nutrition_endpoints() -> None:
     client = TestClient(api_main.app)
 
     dishes_res = client.get("/dishes")
     assert dishes_res.status_code == 200
     dishes_data = dishes_res.json()
     assert len(dishes_data) == 30
-    assert any(d["class_name"] == "baklava" and d["display_name"] == "Baklava" for d in dishes_data)
+    avokado = next(d for d in dishes_data if d["class_name"] == "avokado_tost")
+    assert avokado["display_name"] == "Avocado Toast"
+    assert avokado["calories_kcal"] > 0
+    assert avokado["serving_label"]
 
     baklava_res = client.get("/recipes/baklava")
     assert baklava_res.status_code == 200
     assert baklava_res.json()["display_name"] == "Baklava"
+    assert client.get("/recipes/unknown_xyz").status_code == 404
 
-    missing_res = client.get("/recipes/unknown_xyz")
-    assert missing_res.status_code == 404
+    nutr_res = client.get("/nutrition/avokado_tost")
+    assert nutr_res.status_code == 200
+    nutr_data = nutr_res.json()
+    assert nutr_data["calories_kcal"] > 0
+    assert len(nutr_data["ingredients_breakdown"]) >= 3
+    assert client.get("/nutrition/unknown_xyz").status_code == 404
+
+
+def test_english_allergen_aliases_work_alongside_canonical_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert normalize_allergen_key("dairy") == "sut"
+    assert normalize_allergen_key("seafood") == "balik"
+    assert normalize_allergen_key("nuts") == "findik"
+    assert normalize_allergen_key("avocado") == "avokado"
+
+    classes = ["avokado_tost", "baklava", "midye"]
+    monkeypatch.setattr(api_main, "IDX_TO_CLASS_ACTIVE", dict(enumerate(classes)))
+    monkeypatch.setattr(api_main, "MODEL", _StubModel(target_idx=1, num_classes=len(classes)))
+
+    en_res = asyncio.run(
+        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="dairy,nuts")
+    )
+    assert en_res.recognized is True
+    assert en_res.safe is False
+    assert len(en_res.warnings) == 2
+
+    tr_res = asyncio.run(
+        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="sut,findik")
+    )
+    assert tr_res.safe is False
+    assert len(tr_res.warnings) == 2
 
 
 class _UniformStubModel(nn.Module):
@@ -207,6 +258,8 @@ def test_recognized_and_unrecognized_predictions(monkeypatch: pytest.MonkeyPatch
     assert pred_ok.display_name == "Baklava"
     assert pred_ok.recipe is not None
     assert pred_ok.recipe["display_name"] == "Baklava"
+    assert pred_ok.nutrition is not None
+    assert len(pred_ok.nutrition["ingredients_breakdown"]) >= 3
     assert pred_ok.message is None
 
     # Low-confidence unrecognized prediction (confidence = 1/3 < 0.50)
@@ -214,13 +267,15 @@ def test_recognized_and_unrecognized_predictions(monkeypatch: pytest.MonkeyPatch
     pred_unk = asyncio.run(api_main.predict(_make_upload(_sample_jpeg_bytes())))
     assert pred_unk.recognized is False
     assert pred_unk.recipe is None
+    assert pred_unk.nutrition is None
     assert pred_unk.display_name is None
-    assert pred_unk.message is not None and "bulunamadı" in pred_unk.message
+    assert pred_unk.message is not None and "Dish not found" in pred_unk.message
 
     allergy_unk = asyncio.run(
-        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="balik")
+        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="seafood")
     )
     assert allergy_unk.recognized is False
     assert allergy_unk.safe is False
     assert allergy_unk.recipe is None
-    assert allergy_unk.message is not None and "bulunamadı" in allergy_unk.message
+    assert allergy_unk.nutrition is None
+    assert allergy_unk.message is not None and "Dish not found" in allergy_unk.message

@@ -59,12 +59,50 @@ ALLERGENS: dict[str, list[str]] = {
     for allergen in SUPPORTED_ALLERGENS
 }
 
+ALLERGEN_LABELS_EN: dict[str, str] = {
+    "gluten": "Gluten",
+    "sut": "Dairy",
+    "yumurta": "Egg",
+    "et": "Red Meat",
+    "tavuk": "Chicken",
+    "avokado": "Avocado",
+    "nohut": "Chickpea",
+    "balik": "Fish & Seafood",
+    "findik": "Tree Nuts",
+}
+
+ALLERGEN_ALIASES: dict[str, str] = {
+    "dairy": "sut",
+    "milk": "sut",
+    "egg": "yumurta",
+    "eggs": "yumurta",
+    "meat": "et",
+    "beef": "et",
+    "red_meat": "et",
+    "red meat": "et",
+    "chicken": "tavuk",
+    "poultry": "tavuk",
+    "avocado": "avokado",
+    "chickpea": "nohut",
+    "chickpeas": "nohut",
+    "fish": "balik",
+    "seafood": "balik",
+    "shellfish": "balik",
+    "fish & seafood": "balik",
+    "hazelnut": "findik",
+    "hazelnuts": "findik",
+    "nuts": "findik",
+    "tree_nuts": "findik",
+    "tree nuts": "findik",
+}
+
 _TR_ASCII_MAP = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")
 
 
 def normalize_allergen_key(key: str) -> str:
-    """Normalize Turkish allergen input to ASCII lowercase."""
-    return key.translate(_TR_ASCII_MAP).strip().lower()
+    """Normalize Turkish or English allergen input to canonical ASCII lowercase key."""
+    ascii_key = key.translate(_TR_ASCII_MAP).strip().lower()
+    return ALLERGEN_ALIASES.get(ascii_key, ascii_key)
 
 
 def parse_allergens(raw_allergens: str) -> list[str]:

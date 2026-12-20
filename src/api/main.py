@@ -25,6 +25,7 @@ from src.api.allergens import (
     find_unknown_allergens,
     parse_allergens,
 )
+from src.api.nutrition import DishNutrition, get_nutrition
 from src.api.recipes import DishSummary, Recipe, get_recipe, list_supported_dishes
 from src.api.service import (
     MAX_UPLOAD_BYTES,
@@ -50,8 +51,8 @@ IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
 UNKNOWN_THRESHOLD: float = max(0.0, min(1.0, float(os.getenv("UNKNOWN_THRESHOLD", "0.50"))))
 UNKNOWN_DISH_MESSAGE: str = (
-    "Yemek kütüphanemizde bulunamadı. "
-    "Lütfen desteklenen 30 yemekten birinin net bir fotoğrafını yükleyin."
+    "Dish not found in our 30-dish library. "
+    "Please upload a clear photo of one of the supported dishes."
 )
 
 
@@ -120,6 +121,7 @@ class Prediction(BaseModel):
     display_name: str | None = None
     message: str | None = None
     recipe: dict[str, Any] | None = None
+    nutrition: dict[str, Any] | None = None
     dish_allergens: list[str] = Field(default_factory=list)
 
 
@@ -137,6 +139,7 @@ class AllergyCheck(BaseModel):
     display_name: str | None = None
     message: str | None = None
     recipe: dict[str, Any] | None = None
+    nutrition: dict[str, Any] | None = None
     dish_allergens: list[str] = Field(default_factory=list)
 
 
@@ -154,6 +157,7 @@ def _predict(img: Image.Image) -> Prediction:
     threshold = UNKNOWN_THRESHOLD
     recognized = result.confidence >= threshold
     recipe_data = get_recipe(result.class_name) if recognized else None
+    nutrition_data = get_nutrition(result.class_name) if recognized else None
     display_name = recipe_data["display_name"] if recipe_data is not None else None
     dish_allergens = list(DISH_ALLERGENS.get(result.class_name, ())) if recognized else []
     return Prediction(
@@ -165,6 +169,7 @@ def _predict(img: Image.Image) -> Prediction:
         display_name=display_name,
         message=None if recognized else UNKNOWN_DISH_MESSAGE,
         recipe=dict(recipe_data) if recipe_data is not None else None,
+        nutrition=dict(nutrition_data) if nutrition_data is not None else None,
         dish_allergens=dish_allergens,
     )
 
@@ -186,29 +191,38 @@ async def health() -> dict[str, Any]:
 
 @app.get("/dishes")
 async def dishes() -> list[DishSummary]:
-    """Return all 30 supported dishes with Turkish display names and allergens."""
+    """Return all 30 supported dishes with English names, allergens, and calories."""
     return list_supported_dishes()
 
 
 @app.get("/recipes/{class_name}")
 async def recipe_by_class(class_name: str) -> Recipe:
-    """Return the Turkish recipe for a supported dish class."""
+    """Return the English recipe for a supported dish class."""
     recipe = get_recipe(class_name)
     if recipe is None:
         raise HTTPException(status_code=404, detail=f"Recipe not found for class: {class_name}")
     return recipe
 
 
+@app.get("/nutrition/{class_name}")
+async def nutrition_by_class(class_name: str) -> DishNutrition:
+    """Return ingredient-level calorie and macro breakdown for a supported dish class."""
+    nutrition = get_nutrition(class_name)
+    if nutrition is None:
+        raise HTTPException(status_code=404, detail=f"Nutrition not found for class: {class_name}")
+    return nutrition
+
+
 @app.post("/predict", response_model=Prediction)
 async def predict(file: UploadFile = File(...)) -> Prediction:
-    """Predict food class, top-5 probabilities, and recipe from image."""
+    """Predict food class, top-5 probabilities, recipe, and nutrition from image."""
     img = await _load_image(file)
     return await asyncio.to_thread(_predict, img)
 
 
 @app.post("/check-allergy", response_model=AllergyCheck)
 async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> AllergyCheck:
-    """Predict dish, check against comma-separated allergens, and return recipe."""
+    """Predict dish, check against comma-separated allergens, and return recipe & nutrition."""
     img = await _load_image(file)
     pred = await asyncio.to_thread(_predict, img)
     user_allergens = parse_allergens(allergens)
@@ -227,6 +241,7 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> Al
             display_name=None,
             message=pred.message,
             recipe=None,
+            nutrition=None,
             dish_allergens=[],
         )
 
@@ -243,5 +258,6 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> Al
         display_name=pred.display_name,
         message=None,
         recipe=pred.recipe,
+        nutrition=pred.nutrition,
         dish_allergens=pred.dish_allergens,
     )
