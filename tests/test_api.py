@@ -7,6 +7,7 @@ import pytest
 import torch
 import torch.nn as nn
 from fastapi import HTTPException, UploadFile
+from fastapi.testclient import TestClient
 from PIL import Image
 from starlette.datastructures import Headers
 
@@ -138,3 +139,20 @@ def test_all_30_classes_covered_in_allergen_mapping() -> None:
     assert len(evaluate_allergens("midye", ["gluten", "balik"])) == 2
     assert evaluate_allergens("firin_sebze", list(SUPPORTED_ALLERGENS)) == []
     assert evaluate_allergens("zeytinyagli_fasulye", list(SUPPORTED_ALLERGENS)) == []
+
+
+def test_root_ui_and_static_assets_served() -> None:
+    client = TestClient(api_main.app)
+
+    root_res = client.get("/")
+    assert root_res.status_code == 200
+    assert "text/html" in root_res.headers["content-type"]
+    assert "ChefAI" in root_res.text
+
+    css_res = client.get("/static/styles.css")
+    assert css_res.status_code == 200
+    assert "text/css" in css_res.headers["content-type"]
+
+    js_res = client.get("/static/app.js")
+    assert js_res.status_code == 200
+    assert "javascript" in js_res.headers["content-type"]

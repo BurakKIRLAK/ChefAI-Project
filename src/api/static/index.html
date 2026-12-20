@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChefAI — Yemek Tanıma ve Alerjen Uyarı Sistemi</title>
+  <meta name="description" content="Yapay zeka destekli Türk mutfağı yemek tanıma ve kişisel alerjen uyarı sistemi." />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <!-- Header -->
+    <header class="site-header">
+      <div class="brand-group">
+        <div class="brand-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 13.87A4 4 0 0 1 7.41 6a5.11 5.11 0 0 1 1.05-1.54 5 5 0 0 1 7.08 0A5.11 5.11 0 0 1 16.59 6 4 4 0 0 1 18 13.87V21H6Z"/>
+            <line x1="6" y1="17" x2="18" y2="17"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">ChefAI</h1>
+          <p class="brand-subtitle">Yapay Zeka Destekli Yemek Tanıma ve Alerjen Uyarı Sistemi</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div id="status-pill" class="status-pill status-loading" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="status-text">Sistem kontrol ediliyor...</span>
+        </div>
+        <a href="/docs" class="docs-link" target="_blank" rel="noopener noreferrer">
+          API Dokümantasyonu
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+            <polyline points="15 3 21 3 21 9"/>
+            <line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace-grid">
+      <!-- Left Column: Upload & Allergens -->
+      <section class="card input-card" aria-label="Fotoğraf Yükleme ve Alerjen Seçimi">
+        <div class="section-header">
+          <h2 class="section-title">1. Yemek Fotoğrafı Yükle</h2>
+          <span class="section-hint">JPEG, PNG veya WebP · Maks. 10 MB</span>
+        </div>
+
+        <!-- Upload Zone -->
+        <div id="drop-zone" class="drop-zone" tabindex="0" role="button" aria-label="Yemek fotoğrafı seçmek veya sürükleyip bırakmak için tıklayın">
+          <input id="file-input" type="file" accept="image/jpeg,image/png,image/webp" hidden />
+          <div id="drop-placeholder" class="drop-placeholder">
+            <div class="upload-icon" aria-hidden="true">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+            </div>
+            <p class="drop-title">Fotoğrafı buraya sürükleyip bırakın</p>
+            <p class="drop-subtitle">veya cihazınızdan / kameranızdan seçmek için tıklayın</p>
+            <span class="browse-btn">Fotoğraf Seç</span>
+          </div>
+
+          <div id="preview-container" class="preview-container hidden">
+            <img id="preview-image" class="preview-image" alt="Yüklenen yemek önizlemesi" />
+            <div class="preview-meta">
+              <div class="preview-file-info">
+                <span id="file-name" class="file-name"></span>
+                <span id="file-size" class="file-size"></span>
+              </div>
+              <div class="preview-actions">
+                <button id="change-file-btn" type="button" class="btn-secondary btn-sm">Değiştir</button>
+                <button id="clear-file-btn" type="button" class="btn-ghost btn-sm">Temizle</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="upload-error" class="inline-error hidden" role="alert"></div>
+
+        <!-- Allergen Selector -->
+        <div class="allergen-section">
+          <div class="section-header">
+            <h2 class="section-title">2. Alerjenlerini Seç <span class="optional-tag">(İsteğe Bağlı)</span></h2>
+            <button id="clear-allergens-btn" type="button" class="btn-link">Tümünü Temizle</button>
+          </div>
+          <p class="allergen-help">Seçimleriniz tarayıcınızda saklanır; bir sonraki ziyaretinizde hatırlanır.</p>
+          <div id="allergen-chips" class="allergen-chips" role="group" aria-label="Alerjen seçimi"></div>
+        </div>
+
+        <!-- Analyze CTA -->
+        <button id="analyze-btn" type="button" class="btn-primary" disabled>
+          <span id="analyze-spinner" class="spinner hidden" aria-hidden="true"></span>
+          <span id="analyze-label">Yemeği Analiz Et</span>
+        </button>
+      </section>
+
+      <!-- Right Column: Results -->
+      <section class="card result-card" aria-label="Analiz Sonuçları">
+        <div id="result-empty" class="result-empty">
+          <div class="empty-illustration" aria-hidden="true">
+            <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              <path d="M11 8v6"/>
+              <path d="M8 11h6"/>
+            </svg>
+          </div>
+          <h3>Analiz Sonucu Burada Görünecek</h3>
+          <p>Sol taraftan bir yemek fotoğrafı yükleyip <strong>Yemeği Analiz Et</strong> butonuna tıklayın. Seçtiğiniz alerjenlere göre anında risk değerlendirmesi ve Top-5 tahmin dağılımı oluşturulacaktır.</p>
+        </div>
+
+        <div id="api-error" class="alert-banner alert-danger hidden" role="alert">
+          <div class="alert-icon" aria-hidden="true">!</div>
+          <div>
+            <strong class="alert-title">Analiz Sırasında Hata Oluştu</strong>
+            <p id="api-error-msg" class="alert-body"></p>
+          </div>
+        </div>
+
+        <div id="result-content" class="result-content hidden">
+          <!-- Allergen Verdict Banner -->
+          <div id="verdict-banner" class="alert-banner" role="status" aria-live="polite">
+            <div id="verdict-icon" class="alert-icon" aria-hidden="true"></div>
+            <div class="verdict-text">
+              <strong id="verdict-title" class="alert-title"></strong>
+              <p id="verdict-body" class="alert-body"></p>
+              <ul id="verdict-list" class="verdict-list hidden"></ul>
+              <p id="verdict-disclaimer" class="verdict-disclaimer hidden">
+                Tahmin amaçlıdır; ciddi alerjilerde içerik doğrulaması yapınız.
+              </p>
+            </div>
+          </div>
+
+          <!-- Top-1 Predicted Dish -->
+          <div class="prediction-hero">
+            <div class="prediction-hero-top">
+              <div>
+                <span class="hero-label">Tespit Edilen Yemek</span>
+                <h2 id="top1-name" class="hero-dish">—</h2>
+              </div>
+              <div class="hero-confidence-box">
+                <span id="top1-confidence" class="hero-confidence">—</span>
+                <span class="hero-confidence-label">Güven Oranı</span>
+              </div>
+            </div>
+            <div class="confidence-track" aria-hidden="true">
+              <div id="top1-bar" class="confidence-fill" style="width: 0%"></div>
+            </div>
+            <div class="result-meta-row">
+              <span id="latency-badge" class="meta-badge">Süre: — ms</span>
+              <span id="raw-class-badge" class="meta-badge meta-mono">—</span>
+            </div>
+          </div>
+
+          <!-- Top-5 Breakdown -->
+          <div class="top5-section">
+            <h3 class="top5-title">En Olası 5 Tahmin</h3>
+            <div id="top5-list" class="top5-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Supported 30 Dishes Collapsible Drawer -->
+    <details class="card dishes-drawer">
+      <summary class="dishes-summary">
+        <span>Tanınabilen 30 Yemek Sınıfı</span>
+        <span class="summary-chevron" aria-hidden="true">▾</span>
+      </summary>
+      <div id="dishes-grid" class="dishes-grid"></div>
+    </details>
+
+    <footer class="site-footer">
+      <span>ChefAI · EfficientNetV2-B0 (30 Türk Mutfağı Sınıfı · %88.57 Test Doğruluğu)</span>
+      <span>Sadece bilgilendirme amaçlıdır.</span>
+    </footer>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

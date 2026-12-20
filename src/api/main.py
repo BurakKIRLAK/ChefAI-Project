@@ -12,6 +12,8 @@ from typing import Any
 import torch
 from fastapi import FastAPI, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, Field
@@ -43,6 +45,7 @@ IMAGE_SIZE = ModelConfig().image_size
 DEVICE = get_device()
 TRANSFORM = get_eval_transforms(IMAGE_SIZE)
 IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
+STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
 
 
 def _parse_cors_origins(raw: str) -> list[str]:
@@ -88,7 +91,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 Instrumentator().instrument(app).expose(app)
+
+
+@app.get("/", include_in_schema=False)
+async def root_ui() -> FileResponse:
+    """Serve the interactive ChefAI web frontend."""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 class Prediction(BaseModel):
