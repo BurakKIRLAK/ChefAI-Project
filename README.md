@@ -104,6 +104,26 @@ cd docker && docker compose --profile monitor up -d
 cd docker && docker compose down
 ```
 
+### Production Deployment (Cloudflare Tunnel)
+
+For lightweight production servers (excluding MLflow, MinIO, and PostgreSQL to avoid
+RAM overhead and port conflicts), use `docker/docker-compose.prod.yml` and `docker/.env.prod.example`:
+
+```bash
+# 1. Place the trained champion checkpoint at ./models/best_model.pt
+# 2. Configure production environment variables (docker/.env.prod is gitignored)
+cp docker/.env.prod.example docker/.env.prod
+
+# 3. Start production API only (binds 127.0.0.1:8095 -> Cloudflare Tunnel target)
+cd docker && docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build
+
+# Or include zero-touch Prometheus (:9095) + Grafana (:3005) with auto-provisioned dashboard
+cd docker && docker compose --env-file .env.prod -f docker-compose.prod.yml --profile monitor up -d --build
+```
+
+- `chefai-api` binds `127.0.0.1:8095` (for Cloudflare Tunnel routing `https://chefai.burakkirlak.dev` → `http://localhost:8095`) with Gunicorn `--forwarded-allow-ips="*"` and env-configurable `CORS_ORIGINS`.
+- Grafana automatically provisions the `Prometheus` datasource and **ChefAI API Overview** dashboard from `monitoring/grafana/`.
+
 | Service | URL | Default Credentials |
 | --- | --- | --- |
 | API Docs | `http://localhost:8000/docs` | - |

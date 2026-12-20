@@ -82,6 +82,7 @@ Thumbs.db
 
 # Docker
 docker/docker-compose.override.yml
+docker/.env.prod
 
 # Monitoring
 monitoring/data/
