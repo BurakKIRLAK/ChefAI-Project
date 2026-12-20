@@ -149,18 +149,31 @@ def test_root_ui_and_static_assets_served() -> None:
     root_res = client.get("/")
     assert root_res.status_code == 200
     assert "text/html" in root_res.headers["content-type"]
+    cache_ctrl = root_res.headers.get("cache-control", "")
+    assert "no-store" in cache_ctrl and "no-cache" in cache_ctrl
     assert "ChefAI" in root_res.text
     assert "Analyze Dish" in root_res.text
     assert "Calorie Tracker" in root_res.text
     assert "Dish Library" in root_res.text
 
-    css_res = client.get("/static/styles.css")
+    expected_css = f"/static/styles.css?v={api_main.ASSET_VERSION}"
+    expected_js = f"/static/app.js?v={api_main.ASSET_VERSION}"
+    assert expected_css in root_res.text
+    assert expected_js in root_res.text
+
+    css_res = client.get(expected_css)
     assert css_res.status_code == 200
     assert "text/css" in css_res.headers["content-type"]
+    assert "max-age=86400" in css_res.headers.get("cache-control", "")
 
-    js_res = client.get("/static/app.js")
+    js_res = client.get(expected_js)
     assert js_res.status_code == 200
     assert "javascript" in js_res.headers["content-type"]
+    assert "max-age=86400" in js_res.headers.get("cache-control", "")
+
+    unversioned_css = client.get("/static/styles.css")
+    assert unversioned_css.status_code == 200
+    assert "no-cache" in unversioned_css.headers.get("cache-control", "")
 
 
 def test_all_30_classes_have_complete_english_recipes_and_math_consistent_nutrition() -> None:

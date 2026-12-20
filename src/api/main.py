@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -49,6 +50,19 @@ DEVICE = get_device()
 TRANSFORM = get_eval_transforms(IMAGE_SIZE)
 IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
+
+
+def _compute_asset_version(static_dir: Path) -> str:
+    """Compute a deterministic 8-char SHA-256 hash of frontend CSS/JS for cache busting."""
+    hasher = hashlib.sha256()
+    for name in ("styles.css", "app.js"):
+        asset_path = static_dir / name
+        if asset_path.is_file():
+            hasher.update(asset_path.read_bytes())
+    return hasher.hexdigest()[:8]
+
+
+ASSET_VERSION: str = _compute_asset_version(STATIC_DIR)
 UNKNOWN_THRESHOLD: float = max(0.0, min(1.0, float(os.getenv("UNKNOWN_THRESHOLD", "0.50"))))
 UNKNOWN_DISH_MESSAGE: str = (
     "Dish not found in our 30-dish library. "
@@ -101,13 +115,36 @@ app.add_middleware(
 )
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def _static_cache_headers(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Apply Cloudflare-safe Cache-Control headers for static assets."""
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        if request.query_params.get("v"):
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        else:
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 Instrumentator().instrument(app).expose(app)
 
 
 @app.get("/", include_in_schema=False)
-async def root_ui() -> FileResponse:
-    """Serve the interactive ChefAI web frontend."""
-    return FileResponse(STATIC_DIR / "index.html")
+async def root_ui() -> HTMLResponse:
+    """Serve the ChefAI web frontend with cache-busted asset URLs."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    html = html.replace("/static/styles.css", f"/static/styles.css?v={ASSET_VERSION}")
+    html = html.replace("/static/app.js", f"/static/app.js?v={ASSET_VERSION}")
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
 
 
 class Prediction(BaseModel):

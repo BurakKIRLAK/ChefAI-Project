@@ -1,5 +1,5 @@
 :root {
-  --bg: #f8fafc;
+  --bg: #f4f6f9;
   --surface: #ffffff;
   --surface-alt: #f1f5f9;
   --border: #e2e8f0;
@@ -42,6 +42,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+[hidden],
 .hidden {
   display: none !important;
 }

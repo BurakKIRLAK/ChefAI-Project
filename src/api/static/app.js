@@ -264,7 +264,9 @@
       btn.setAttribute("aria-selected", String(active));
     });
     Object.entries(tabPanels).forEach(([key, panel]) => {
-      panel.classList.toggle("active", key === tabName);
+      const isCurrent = key === tabName;
+      panel.classList.toggle("active", isCurrent);
+      panel.hidden = !isCurrent;
     });
     if (tabName === "tracker") renderTracker();
   }
@@ -276,7 +278,7 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       statusPill.className = "status-pill status-ok";
-      statusText.textContent = `${formatModelShort(data.model_name)} · ${data.num_classes || 30} Classes · Online`;
+      statusText.textContent = `Online · ${formatModelShort(data.model_name)} · ${data.num_classes || 30} Dishes`;
     } catch {
       statusPill.className = "status-pill status-error";
       statusText.textContent = "Service Offline";
@@ -292,7 +294,7 @@
       const isSelected = selectedAllergens.has(item.key);
       btn.className = "chip" + (isSelected ? " selected" : "");
       btn.setAttribute("aria-pressed", String(isSelected));
-      btn.textContent = `${item.icon} ${item.label}`;
+      btn.textContent = isSelected ? `✓ ${item.label}` : `${item.icon} ${item.label}`;
       btn.addEventListener("click", () => {
         if (selectedAllergens.has(item.key)) selectedAllergens.delete(item.key);
         else selectedAllergens.add(item.key);
@@ -1047,11 +1049,18 @@
     if (e.key === "Escape" && !dishModal.classList.contains("hidden")) closeDishModal();
   });
 
-  // Init
-  renderAllergenChips();
-  renderLibraryFilterChips();
-  updateAnalyzeButton();
-  renderTracker();
-  checkHealth();
-  loadDishes();
+  function init() {
+    renderAllergenChips();
+    renderLibraryFilterChips();
+    updateAnalyzeButton();
+    renderTracker();
+    checkHealth();
+    loadDishes();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();
