@@ -29,6 +29,12 @@ from src.models.trainer import (
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """Parse training CLI arguments."""
     parser = argparse.ArgumentParser(description="Train ChefAI classification model.")
+    parser.add_argument(
+        "--model-name",
+        type=str,
+        default=None,
+        help="timm backbone name (default: tf_efficientnetv2_b0.in1k)",
+    )
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
     parser.add_argument("--grad-accum-steps", type=int, default=None)
@@ -91,6 +97,11 @@ def main() -> None:
     args = parse_args()
     cfg = TrainConfig()
     model_cfg = ModelConfig()
+    if args.model_name is not None:
+        cleaned = args.model_name.strip()
+        if not cleaned:
+            raise ValueError("--model-name must be a non-empty string")
+        model_cfg.model_name = cleaned
     options = apply_cli_overrides(cfg, args)
 
     set_seed(cfg.seed)
