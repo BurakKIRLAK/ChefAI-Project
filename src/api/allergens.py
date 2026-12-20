@@ -19,7 +19,7 @@ SUPPORTED_ALLERGENS: tuple[str, ...] = (
 # Explicit mapping for all 30 curated ChefAI dish classes using SUPPORTED_ALLERGENS.
 # Notes on dishes outside the 9 tracked keys:
 # - firin_sebze, patates_kizartmasi, zeytinyagli_fasulye: naturally free of the 9 tracked allergens.
-# - midye (midye tava): contains gluten (batter); shellfish is outside the current 9-key schema.
+# - midye (midye tava): contains gluten (batter) and balik (used for seafood/shellfish warnings within the 9-key schema).
 # - simit: contains gluten; sesame is outside the current 9-key schema.
 DISH_ALLERGENS: dict[str, tuple[str, ...]] = {
     "avokado_tost": ("gluten", "avokado"),
@@ -41,7 +41,7 @@ DISH_ALLERGENS: dict[str, tuple[str, ...]] = {
     "lahmacun": ("gluten", "et"),
     "manti": ("gluten", "sut", "yumurta", "et"),
     "mercimek_corbasi": ("gluten",),
-    "midye": ("gluten",),
+    "midye": ("gluten", "balik"),
     "omlet": ("sut", "yumurta"),
     "pankek": ("gluten", "sut", "yumurta"),
     "patates_kizartmasi": (),

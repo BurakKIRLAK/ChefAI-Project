@@ -14,6 +14,10 @@ services:
       - MODEL_PATH=/app/models/best_model.pt
       - CORS_ORIGINS=${CORS_ORIGINS:-https://chefai.burakkirlak.dev,http://localhost:3000,http://localhost:5173}
       - FORWARDED_ALLOW_IPS=*
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-1}
+      - WORKERS=${WORKERS:-1}
+      - OMP_NUM_THREADS=${OMP_NUM_THREADS:-2}
+      - MKL_NUM_THREADS=${MKL_NUM_THREADS:-2}
     volumes:
       - ../models/best_model.pt:/app/models/best_model.pt:ro
     healthcheck:

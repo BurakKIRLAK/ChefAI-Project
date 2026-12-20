@@ -135,5 +135,6 @@ def test_all_30_classes_covered_in_allergen_mapping() -> None:
     assert len(evaluate_allergens("baklava", ["gluten", "findik"])) == 2
     assert evaluate_allergens("hamsi_tava", ["sut", "avokado"]) == []
     assert len(evaluate_allergens("hamsi_tava", ["balik"])) == 1
+    assert len(evaluate_allergens("midye", ["gluten", "balik"])) == 2
     assert evaluate_allergens("firin_sebze", list(SUPPORTED_ALLERGENS)) == []
     assert evaluate_allergens("zeytinyagli_fasulye", list(SUPPORTED_ALLERGENS)) == []
