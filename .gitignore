@@ -42,9 +42,9 @@ htmlcov/
 !data/.gitkeep
 
 # Model artifacts
-/models/*.pth
-/models/*.pt
-/models/*.onnx
+/models/**/*.pth
+/models/**/*.pt
+/models/**/*.onnx
 !models/.gitkeep
 
 # MLflow
