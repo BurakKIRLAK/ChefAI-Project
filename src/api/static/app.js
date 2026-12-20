@@ -21,43 +21,12 @@
     ALLERGEN_OPTIONS.map((item) => [item.key, item.label])
   );
 
-  const DISH_DISPLAY_NAMES = {
-    avokado_tost: "Avokado Tost",
-    baklava: "Baklava",
-    borek: "Börek",
-    bulgur_pilavi: "Bulgur Pilavı",
-    domates_corbasi: "Domates Çorbası",
-    etli_nohut: "Etli Nohut",
-    firin_sebze: "Fırın Sebze",
-    gozleme: "Gözleme",
-    hamsi_tava: "Hamsi Tava",
-    izgara_tavuk: "Izgara Tavuk",
-    karniyarik: "Karnıyarık",
-    kek: "Kek",
-    kisir: "Kısır",
-    kofte: "Köfte",
-    kurabiye: "Kurabiye",
-    kuru_fasulye: "Kuru Fasulye",
-    lahmacun: "Lahmacun",
-    manti: "Mantı",
-    mercimek_corbasi: "Mercimek Çorbası",
-    midye: "Midye",
-    omlet: "Omlet",
-    pankek: "Pankek",
-    patates_kizartmasi: "Patates Kızartması",
-    pirinc_pilavi: "Pirinç Pilavı",
-    pizza: "Pizza",
-    simit: "Simit",
-    sutlac: "Sütlaç",
-    tavuk_suyu_corba: "Tavuk Suyu Çorba",
-    yaprak_sarma: "Yaprak Sarma",
-    zeytinyagli_fasulye: "Zeytinyağlı Fasulye",
-  };
+  // Populated dynamically from GET /dishes; keeps a clean fallback formatter
+  const dishDisplayMap = {};
 
-  function formatDishName(raw) {
-    if (DISH_DISPLAY_NAMES[raw]) {
-      return DISH_DISPLAY_NAMES[raw];
-    }
+  function formatDishName(raw, explicitDisplayName) {
+    if (explicitDisplayName) return explicitDisplayName;
+    if (dishDisplayMap[raw]) return dishDisplayMap[raw];
     return String(raw || "")
       .split("_")
       .filter(Boolean)
@@ -104,6 +73,17 @@
   const apiErrorMsg = document.getElementById("api-error-msg");
   const resultContent = document.getElementById("result-content");
 
+  // Unknown state elements
+  const unknownCard = document.getElementById("unknown-card");
+  const unknownMessage = document.getElementById("unknown-message");
+  const unknownConfBadge = document.getElementById("unknown-conf-badge");
+  const unknownThreshBadge = document.getElementById("unknown-thresh-badge");
+  const unknownLatencyBadge = document.getElementById("unknown-latency-badge");
+  const unknownTop5List = document.getElementById("unknown-top5-list");
+  const openDishesBtn = document.getElementById("open-dishes-btn");
+
+  // Recognized state elements
+  const recognizedView = document.getElementById("recognized-view");
   const verdictBanner = document.getElementById("verdict-banner");
   const verdictIcon = document.getElementById("verdict-icon");
   const verdictTitle = document.getElementById("verdict-title");
@@ -117,6 +97,18 @@
   const latencyBadge = document.getElementById("latency-badge");
   const rawClassBadge = document.getElementById("raw-class-badge");
   const top5List = document.getElementById("top5-list");
+
+  // Recipe card elements
+  const recipeCard = document.getElementById("recipe-card");
+  const recipeTitle = document.getElementById("recipe-title");
+  const recipeDesc = document.getElementById("recipe-desc");
+  const recipePrep = document.getElementById("recipe-prep");
+  const recipeCook = document.getElementById("recipe-cook");
+  const recipeServings = document.getElementById("recipe-servings");
+  const recipeIngredients = document.getElementById("recipe-ingredients");
+  const recipeSteps = document.getElementById("recipe-steps");
+
+  const dishesDrawer = document.getElementById("dishes-drawer");
   const dishesGrid = document.getElementById("dishes-grid");
 
   let selectedFile = null;
@@ -166,14 +158,28 @@
     }
   }
 
-  function renderSupportedDishes() {
-    dishesGrid.innerHTML = "";
-    const names = Object.values(DISH_DISPLAY_NAMES).sort((a, b) => a.localeCompare(b, "tr"));
-    for (const name of names) {
-      const tag = document.createElement("span");
-      tag.className = "dish-tag";
-      tag.textContent = name;
-      dishesGrid.appendChild(tag);
+  async function loadSupportedDishes() {
+    try {
+      const res = await fetch("/dishes");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const dishes = await res.json();
+      dishesGrid.innerHTML = "";
+      dishes.sort((a, b) => a.display_name.localeCompare(b.display_name, "tr"));
+      for (const dish of dishes) {
+        dishDisplayMap[dish.class_name] = dish.display_name;
+        const tag = document.createElement("span");
+        tag.className = "dish-tag";
+        tag.textContent = dish.display_name;
+        if (dish.allergens && dish.allergens.length) {
+          const labels = dish.allergens.map((k) => ALLERGEN_LABEL_MAP[k] || k).join(", ");
+          tag.title = `Alerjenler: ${labels}`;
+        } else {
+          tag.title = "Takip edilen 9 alerjeni içermez";
+        }
+        dishesGrid.appendChild(tag);
+      }
+    } catch {
+      dishesGrid.textContent = "Desteklenen yemek listesi yüklenemedi.";
     }
   }
 
@@ -252,17 +258,51 @@
     }
   }
 
-  function renderVerdict(allergyData, chosenKeys) {
+  function renderTop5Bars(container, top5) {
+    container.innerHTML = "";
+    for (const entry of top5 || []) {
+      const row = document.createElement("div");
+      row.className = "top5-row";
+
+      const head = document.createElement("div");
+      head.className = "top5-row-head";
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = formatDishName(entry.class_name);
+      const pctSpan = document.createElement("span");
+      pctSpan.className = "top5-row-pct";
+      pctSpan.textContent = `%${(entry.confidence * 100).toFixed(1)}`;
+      head.append(nameSpan, pctSpan);
+
+      const track = document.createElement("div");
+      track.className = "top5-bar-track";
+      const fill = document.createElement("div");
+      fill.className = "top5-bar-fill";
+      fill.style.width = `${Math.min(100, Math.max(1, entry.confidence * 100))}%`;
+      track.appendChild(fill);
+
+      row.append(head, track);
+      container.appendChild(row);
+    }
+  }
+
+  function renderVerdict(predData, allergyData, chosenKeys) {
     verdictList.innerHTML = "";
     verdictList.classList.add("hidden");
     verdictDisclaimer.classList.add("hidden");
+
+    const dishTr = formatDishName(predData.class_name, predData.display_name);
 
     if (!chosenKeys.length || !allergyData) {
       verdictBanner.className = "alert-banner alert-info";
       verdictIcon.textContent = "i";
       verdictTitle.textContent = "Alerjen Seçimi Yapılmadı";
-      verdictBody.textContent =
-        "Kişisel alerjen riskinizi kontrol etmek için sol panelden alerjenlerinizi seçip tekrar analiz edebilirsiniz.";
+      const dishAllergens = predData.dish_allergens || [];
+      if (dishAllergens.length) {
+        const labels = dishAllergens.map((k) => ALLERGEN_LABEL_MAP[k] || k).join(", ");
+        verdictBody.textContent = `${dishTr} şu olası alerjenleri içerebilir: ${labels}. Kişisel kontrol için soldan alerjenlerinizi seçebilirsiniz.`;
+      } else {
+        verdictBody.textContent = `${dishTr} takip edilen 9 temel alerjeni içermiyor görünüyor. Kişisel kontrol için soldan alerjenlerinizi seçebilirsiniz.`;
+      }
       return;
     }
 
@@ -270,7 +310,6 @@
       verdictBanner.className = "alert-banner alert-danger";
       verdictIcon.textContent = "!";
       verdictTitle.textContent = "Dikkat: Alerjen Riski Tespit Edildi!";
-      const dishTr = formatDishName(allergyData.class_name);
       verdictBody.textContent = `${dishTr} seçtiğiniz şu alerjenleri içerebilir:`;
 
       const matched = chosenKeys.filter((k) =>
@@ -295,38 +334,71 @@
     verdictDisclaimer.classList.remove("hidden");
   }
 
-  function renderPrediction(predData, elapsedMs) {
+  function renderRecipe(recipe) {
+    if (!recipe) {
+      recipeCard.classList.add("hidden");
+      return;
+    }
+
+    recipeTitle.textContent = `${recipe.display_name} Tarifi`;
+    recipeDesc.textContent = recipe.description || "";
+    recipePrep.textContent = `Hazırlık: ${recipe.prep_time_min} dk`;
+    recipeCook.textContent = `Pişirme: ${recipe.cook_time_min} dk`;
+    recipeServings.textContent = `Porsiyon: ${recipe.servings}`;
+
+    recipeIngredients.innerHTML = "";
+    for (const ing of recipe.ingredients || []) {
+      const li = document.createElement("li");
+      li.className = "ingredient-item";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.addEventListener("change", () => li.classList.toggle("checked", cb.checked));
+      const span = document.createElement("span");
+      span.textContent = ing;
+      li.append(cb, span);
+      recipeIngredients.appendChild(li);
+    }
+
+    recipeSteps.innerHTML = "";
+    for (const step of recipe.steps || []) {
+      const li = document.createElement("li");
+      li.textContent = step;
+      recipeSteps.appendChild(li);
+    }
+
+    recipeCard.classList.remove("hidden");
+  }
+
+  function renderUnknownState(predData, elapsedMs) {
+    recognizedView.classList.add("hidden");
+    recipeCard.classList.add("hidden");
+    unknownCard.classList.remove("hidden");
+
+    unknownMessage.textContent =
+      predData.message ||
+      "Yemek kütüphanemizde bulunamadı. Lütfen desteklenen 30 yemekten birinin net bir fotoğrafını yükleyin.";
+    unknownConfBadge.textContent = `En yüksek güven: %${(predData.confidence * 100).toFixed(1)}`;
+    const thresh = predData.confidence_threshold != null ? predData.confidence_threshold : 0.5;
+    unknownThreshBadge.textContent = `Eşik: %${(thresh * 100).toFixed(0)}`;
+    unknownLatencyBadge.textContent = `Süre: ${Math.round(elapsedMs)} ms`;
+    renderTop5Bars(unknownTop5List, predData.top5);
+  }
+
+  function renderRecognizedState(predData, allergyData, chosenKeys, elapsedMs) {
+    unknownCard.classList.add("hidden");
+    recognizedView.classList.remove("hidden");
+
+    renderVerdict(predData, allergyData, chosenKeys);
+
     const pct = (predData.confidence * 100).toFixed(1);
-    top1Name.textContent = formatDishName(predData.class_name);
+    top1Name.textContent = formatDishName(predData.class_name, predData.display_name);
     top1Confidence.textContent = `%${pct}`;
     top1Bar.style.width = `${Math.min(100, Math.max(2, predData.confidence * 100))}%`;
     latencyBadge.textContent = `Süre: ${Math.round(elapsedMs)} ms`;
     rawClassBadge.textContent = predData.class_name;
 
-    top5List.innerHTML = "";
-    for (const entry of predData.top5 || []) {
-      const row = document.createElement("div");
-      row.className = "top5-row";
-
-      const head = document.createElement("div");
-      head.className = "top5-row-head";
-      const nameSpan = document.createElement("span");
-      nameSpan.textContent = formatDishName(entry.class_name);
-      const pctSpan = document.createElement("span");
-      pctSpan.className = "top5-row-pct";
-      pctSpan.textContent = `%${(entry.confidence * 100).toFixed(1)}`;
-      head.append(nameSpan, pctSpan);
-
-      const track = document.createElement("div");
-      track.className = "top5-bar-track";
-      const fill = document.createElement("div");
-      fill.className = "top5-bar-fill";
-      fill.style.width = `${Math.min(100, Math.max(1, entry.confidence * 100))}%`;
-      track.appendChild(fill);
-
-      row.append(head, track);
-      top5List.appendChild(row);
-    }
+    renderTop5Bars(top5List, predData.top5);
+    renderRecipe(predData.recipe || (allergyData && allergyData.recipe) || null);
   }
 
   async function runAnalysis() {
@@ -373,8 +445,12 @@
 
       resultEmpty.classList.add("hidden");
       resultContent.classList.remove("hidden");
-      renderVerdict(allergyData, chosenKeys);
-      renderPrediction(predData, elapsedMs);
+
+      if (predData.recognized === false) {
+        renderUnknownState(predData, elapsedMs);
+      } else {
+        renderRecognizedState(predData, allergyData, chosenKeys, elapsedMs);
+      }
     } catch (err) {
       resultEmpty.classList.add("hidden");
       resultContent.classList.add("hidden");
@@ -433,11 +509,16 @@
     renderAllergenChips();
   });
 
+  openDishesBtn.addEventListener("click", () => {
+    dishesDrawer.open = true;
+    dishesDrawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+
   analyzeBtn.addEventListener("click", runAnalysis);
 
   // Initialize
   renderAllergenChips();
-  renderSupportedDishes();
   updateAnalyzeButton();
   checkHealth();
+  loadSupportedDishes();
 })();

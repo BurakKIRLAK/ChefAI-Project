@@ -701,6 +701,180 @@ body {
   background: var(--accent);
 }
 
+.recognized-view {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Unknown Dish State */
+.unknown-card {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  border-radius: var(--radius-md);
+  padding: 18px;
+  color: #78350f;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.unknown-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.unknown-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #b45309;
+  font-weight: 800;
+  font-size: 1.05rem;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.unknown-title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 750;
+  color: #92400e;
+}
+
+.unknown-message {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+}
+
+.unknown-safety-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: #fef2f2;
+  border: 1px solid #fca5a5;
+  color: #991b1b;
+  font-size: 0.84rem;
+}
+
+.unknown-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.unknown-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.low-conf-details {
+  padding-top: 6px;
+  border-top: 1px dashed #fcd34d;
+  font-size: 0.84rem;
+}
+
+.low-conf-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #92400e;
+}
+
+.low-conf-details .top5-list {
+  margin-top: 10px;
+}
+
+/* Recipe Card */
+.recipe-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.recipe-title {
+  margin: 2px 0 6px;
+  font-size: 1.18rem;
+  font-weight: 750;
+}
+
+.recipe-desc {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.recipe-stats {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recipe-stat-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.recipe-block-title {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ingredients-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ingredient-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+
+.ingredient-item input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ingredient-item.checked span {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+}
+
+.steps-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+
+.steps-list li {
+  padding-left: 4px;
+}
+
 /* 30 Dishes Drawer */
 .dishes-drawer {
   padding: 16px 20px;

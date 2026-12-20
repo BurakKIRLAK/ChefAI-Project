@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -20,10 +20,12 @@ from pydantic import BaseModel, Field
 
 from src.api.allergens import (
     ALLERGENS,
+    DISH_ALLERGENS,
     evaluate_allergens,
     find_unknown_allergens,
     parse_allergens,
 )
+from src.api.recipes import DishSummary, Recipe, get_recipe, list_supported_dishes
 from src.api.service import (
     MAX_UPLOAD_BYTES,
     InferenceContext,
@@ -46,6 +48,11 @@ DEVICE = get_device()
 TRANSFORM = get_eval_transforms(IMAGE_SIZE)
 IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 STATIC_DIR: Path = Path(__file__).resolve().parent / "static"
+UNKNOWN_THRESHOLD: float = max(0.0, min(1.0, float(os.getenv("UNKNOWN_THRESHOLD", "0.50"))))
+UNKNOWN_DISH_MESSAGE: str = (
+    "Yemek kütüphanemizde bulunamadı. "
+    "Lütfen desteklenen 30 yemekten birinin net bir fotoğrafını yükleyin."
+)
 
 
 def _parse_cors_origins(raw: str) -> list[str]:
@@ -108,6 +115,12 @@ class Prediction(BaseModel):
     class_name: str
     confidence: float
     top5: list[dict[str, Any]]
+    recognized: bool = True
+    confidence_threshold: float = UNKNOWN_THRESHOLD
+    display_name: str | None = None
+    message: str | None = None
+    recipe: dict[str, Any] | None = None
+    dish_allergens: list[str] = Field(default_factory=list)
 
 
 class AllergyCheck(BaseModel):
@@ -119,6 +132,12 @@ class AllergyCheck(BaseModel):
     warnings: list[str]
     unknown_allergens: list[str] = Field(default_factory=list)
     safe: bool
+    recognized: bool = True
+    confidence_threshold: float = UNKNOWN_THRESHOLD
+    display_name: str | None = None
+    message: str | None = None
+    recipe: dict[str, Any] | None = None
+    dish_allergens: list[str] = Field(default_factory=list)
 
 
 async def _load_image(file: UploadFile) -> Image.Image:
@@ -132,10 +151,21 @@ def _predict(img: Image.Image) -> Prediction:
         device=DEVICE,
     )
     result = predict_image(img, MODEL, ctx)
+    threshold = UNKNOWN_THRESHOLD
+    recognized = result.confidence >= threshold
+    recipe_data = get_recipe(result.class_name) if recognized else None
+    display_name = recipe_data["display_name"] if recipe_data is not None else None
+    dish_allergens = list(DISH_ALLERGENS.get(result.class_name, ())) if recognized else []
     return Prediction(
         class_name=result.class_name,
         confidence=result.confidence,
         top5=result.top5,
+        recognized=recognized,
+        confidence_threshold=threshold,
+        display_name=display_name,
+        message=None if recognized else UNKNOWN_DISH_MESSAGE,
+        recipe=dict(recipe_data) if recipe_data is not None else None,
+        dish_allergens=dish_allergens,
     )
 
 
@@ -148,26 +178,59 @@ async def health() -> dict[str, Any]:
         "weights_loaded": WEIGHTS_LOADED,
         "model_name": MODEL_NAME_ACTIVE,
         "num_classes": len(IDX_TO_CLASS_ACTIVE),
+        "unknown_threshold": UNKNOWN_THRESHOLD,
         "device": str(DEVICE),
         "model_path": MODEL_PATH,
     }
 
 
+@app.get("/dishes")
+async def dishes() -> list[DishSummary]:
+    """Return all 30 supported dishes with Turkish display names and allergens."""
+    return list_supported_dishes()
+
+
+@app.get("/recipes/{class_name}")
+async def recipe_by_class(class_name: str) -> Recipe:
+    """Return the Turkish recipe for a supported dish class."""
+    recipe = get_recipe(class_name)
+    if recipe is None:
+        raise HTTPException(status_code=404, detail=f"Recipe not found for class: {class_name}")
+    return recipe
+
+
 @app.post("/predict", response_model=Prediction)
 async def predict(file: UploadFile = File(...)) -> Prediction:
-    """Predict food class and top-5 probabilities from image."""
+    """Predict food class, top-5 probabilities, and recipe from image."""
     img = await _load_image(file)
     return await asyncio.to_thread(_predict, img)
 
 
 @app.post("/check-allergy", response_model=AllergyCheck)
 async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> AllergyCheck:
-    """Predict dish and check against comma-separated allergens."""
+    """Predict dish, check against comma-separated allergens, and return recipe."""
     img = await _load_image(file)
     pred = await asyncio.to_thread(_predict, img)
     user_allergens = parse_allergens(allergens)
-    warnings = evaluate_allergens(pred.class_name, user_allergens, allergen_map=ALLERGENS)
     unknown_allergens = find_unknown_allergens(user_allergens, allergen_map=ALLERGENS)
+
+    if not pred.recognized:
+        return AllergyCheck(
+            class_name=pred.class_name,
+            confidence=pred.confidence,
+            allergens=user_allergens,
+            warnings=[UNKNOWN_DISH_MESSAGE],
+            unknown_allergens=unknown_allergens,
+            safe=False,
+            recognized=False,
+            confidence_threshold=pred.confidence_threshold,
+            display_name=None,
+            message=pred.message,
+            recipe=None,
+            dish_allergens=[],
+        )
+
+    warnings = evaluate_allergens(pred.class_name, user_allergens, allergen_map=ALLERGENS)
     return AllergyCheck(
         class_name=pred.class_name,
         confidence=pred.confidence,
@@ -175,4 +238,10 @@ async def check_allergy(file: UploadFile = File(...), allergens: str = "") -> Al
         warnings=warnings,
         unknown_allergens=unknown_allergens,
         safe=len(warnings) == 0 and len(unknown_allergens) == 0,
+        recognized=True,
+        confidence_threshold=pred.confidence_threshold,
+        display_name=pred.display_name,
+        message=None,
+        recipe=pred.recipe,
+        dish_allergens=pred.dish_allergens,
     )

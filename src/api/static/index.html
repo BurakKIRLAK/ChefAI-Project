@@ -123,51 +123,107 @@
         </div>
 
         <div id="result-content" class="result-content hidden">
-          <!-- Allergen Verdict Banner -->
-          <div id="verdict-banner" class="alert-banner" role="status" aria-live="polite">
-            <div id="verdict-icon" class="alert-icon" aria-hidden="true"></div>
-            <div class="verdict-text">
-              <strong id="verdict-title" class="alert-title"></strong>
-              <p id="verdict-body" class="alert-body"></p>
-              <ul id="verdict-list" class="verdict-list hidden"></ul>
-              <p id="verdict-disclaimer" class="verdict-disclaimer hidden">
-                Tahmin amaçlıdır; ciddi alerjilerde içerik doğrulaması yapınız.
-              </p>
-            </div>
-          </div>
-
-          <!-- Top-1 Predicted Dish -->
-          <div class="prediction-hero">
-            <div class="prediction-hero-top">
+          <!-- State B: Unknown / Unrecognized Dish -->
+          <div id="unknown-card" class="unknown-card hidden" role="alert" aria-live="polite">
+            <div class="unknown-head">
+              <div class="unknown-icon" aria-hidden="true">?</div>
               <div>
-                <span class="hero-label">Tespit Edilen Yemek</span>
-                <h2 id="top1-name" class="hero-dish">—</h2>
-              </div>
-              <div class="hero-confidence-box">
-                <span id="top1-confidence" class="hero-confidence">—</span>
-                <span class="hero-confidence-label">Güven Oranı</span>
+                <h2 class="unknown-title">Yemek Bulunamadı</h2>
+                <p id="unknown-message" class="unknown-message"></p>
               </div>
             </div>
-            <div class="confidence-track" aria-hidden="true">
-              <div id="top1-bar" class="confidence-fill" style="width: 0%"></div>
+            <p class="unknown-safety-note">
+              Bu görsel kütüphanemizdeki 30 yemekten biriyle yeterli güvenle eşleşmediği için
+              <strong>alerjen güvenliği ve yemek tarifi sunulamaz</strong>.
+            </p>
+            <div class="unknown-meta-row">
+              <span id="unknown-conf-badge" class="meta-badge">En yüksek güven: —</span>
+              <span id="unknown-thresh-badge" class="meta-badge">Eşik: —</span>
+              <span id="unknown-latency-badge" class="meta-badge">Süre: — ms</span>
             </div>
-            <div class="result-meta-row">
-              <span id="latency-badge" class="meta-badge">Süre: — ms</span>
-              <span id="raw-class-badge" class="meta-badge meta-mono">—</span>
+            <div class="unknown-actions">
+              <button id="open-dishes-btn" type="button" class="btn-secondary btn-sm">
+                Desteklenen 30 Yemeği Gör
+              </button>
             </div>
+            <details class="low-conf-details">
+              <summary>Modelin en yakın tahminleri (düşük güven)</summary>
+              <div id="unknown-top5-list" class="top5-list"></div>
+            </details>
           </div>
 
-          <!-- Top-5 Breakdown -->
-          <div class="top5-section">
-            <h3 class="top5-title">En Olası 5 Tahmin</h3>
-            <div id="top5-list" class="top5-list"></div>
+          <!-- State A: Recognized Dish -->
+          <div id="recognized-view" class="recognized-view hidden">
+            <!-- Allergen Verdict Banner -->
+            <div id="verdict-banner" class="alert-banner" role="status" aria-live="polite">
+              <div id="verdict-icon" class="alert-icon" aria-hidden="true"></div>
+              <div class="verdict-text">
+                <strong id="verdict-title" class="alert-title"></strong>
+                <p id="verdict-body" class="alert-body"></p>
+                <ul id="verdict-list" class="verdict-list hidden"></ul>
+                <p id="verdict-disclaimer" class="verdict-disclaimer hidden">
+                  Tahmin amaçlıdır; ciddi alerjilerde içerik doğrulaması yapınız.
+                </p>
+              </div>
+            </div>
+
+            <!-- Top-1 Predicted Dish -->
+            <div class="prediction-hero">
+              <div class="prediction-hero-top">
+                <div>
+                  <span class="hero-label">Tespit Edilen Yemek</span>
+                  <h2 id="top1-name" class="hero-dish">—</h2>
+                </div>
+                <div class="hero-confidence-box">
+                  <span id="top1-confidence" class="hero-confidence">—</span>
+                  <span class="hero-confidence-label">Güven Oranı</span>
+                </div>
+              </div>
+              <div class="confidence-track" aria-hidden="true">
+                <div id="top1-bar" class="confidence-fill" style="width: 0%"></div>
+              </div>
+              <div class="result-meta-row">
+                <span id="latency-badge" class="meta-badge">Süre: — ms</span>
+                <span id="raw-class-badge" class="meta-badge meta-mono">—</span>
+              </div>
+            </div>
+
+            <!-- Top-5 Breakdown -->
+            <div class="top5-section">
+              <h3 class="top5-title">En Olası 5 Tahmin</h3>
+              <div id="top5-list" class="top5-list"></div>
+            </div>
+
+            <!-- Full Turkish Recipe Card -->
+            <article id="recipe-card" class="recipe-card hidden" aria-label="Yemek Tarifi">
+              <div class="recipe-header">
+                <span class="hero-label">Ev Yapımı Tarif</span>
+                <h3 id="recipe-title" class="recipe-title">—</h3>
+                <p id="recipe-desc" class="recipe-desc"></p>
+                <div class="recipe-stats">
+                  <span id="recipe-prep" class="recipe-stat-pill">Hazırlık: — dk</span>
+                  <span id="recipe-cook" class="recipe-stat-pill">Pişirme: — dk</span>
+                  <span id="recipe-servings" class="recipe-stat-pill">Porsiyon: —</span>
+                </div>
+              </div>
+
+              <div class="recipe-block">
+                <h4 class="recipe-block-title">Malzemeler</h4>
+                <ul id="recipe-ingredients" class="ingredients-list"></ul>
+              </div>
+
+              <div class="recipe-block">
+                <h4 class="recipe-block-title">Hazırlanışı</h4>
+                <ol id="recipe-steps" class="steps-list"></ol>
+              </div>
+            </article>
           </div>
         </div>
       </section>
     </main>
 
     <!-- Supported 30 Dishes Collapsible Drawer -->
-    <details class="card dishes-drawer">
+    <details id="dishes-drawer" class="card dishes-drawer">
       <summary class="dishes-summary">
         <span>Tanınabilen 30 Yemek Sınıfı</span>
         <span class="summary-chevron" aria-hidden="true">▾</span>

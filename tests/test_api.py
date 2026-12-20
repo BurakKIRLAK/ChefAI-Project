@@ -19,6 +19,7 @@ from src.api.allergens import (
     evaluate_allergens,
     normalize_allergen_key,
 )
+from src.api.recipes import RECIPES
 from src.models.config import FALLBACK_CLASSES
 
 
@@ -156,3 +157,70 @@ def test_root_ui_and_static_assets_served() -> None:
     js_res = client.get("/static/app.js")
     assert js_res.status_code == 200
     assert "javascript" in js_res.headers["content-type"]
+
+
+def test_all_30_classes_have_complete_turkish_recipes() -> None:
+    assert set(RECIPES.keys()) == set(FALLBACK_CLASSES)
+    for cls, recipe in RECIPES.items():
+        assert recipe["display_name"].strip(), f"Empty display_name for {cls}"
+        assert recipe["description"].strip(), f"Empty description for {cls}"
+        assert recipe["prep_time_min"] > 0
+        assert recipe["cook_time_min"] > 0
+        assert len(recipe["ingredients"]) >= 3
+        assert len(recipe["steps"]) >= 4
+
+
+def test_dishes_and_recipes_endpoints() -> None:
+    client = TestClient(api_main.app)
+
+    dishes_res = client.get("/dishes")
+    assert dishes_res.status_code == 200
+    dishes_data = dishes_res.json()
+    assert len(dishes_data) == 30
+    assert any(d["class_name"] == "baklava" and d["display_name"] == "Baklava" for d in dishes_data)
+
+    baklava_res = client.get("/recipes/baklava")
+    assert baklava_res.status_code == 200
+    assert baklava_res.json()["display_name"] == "Baklava"
+
+    missing_res = client.get("/recipes/unknown_xyz")
+    assert missing_res.status_code == 404
+
+
+class _UniformStubModel(nn.Module):
+    def __init__(self, num_classes: int) -> None:
+        super().__init__()
+        self.num_classes = num_classes
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.zeros((x.size(0), self.num_classes), device=x.device)
+
+
+def test_recognized_and_unrecognized_predictions(monkeypatch: pytest.MonkeyPatch) -> None:
+    classes = ["baklava", "firin_sebze", "omlet"]
+    monkeypatch.setattr(api_main, "IDX_TO_CLASS_ACTIVE", dict(enumerate(classes)))
+
+    # High-confidence recognized prediction
+    monkeypatch.setattr(api_main, "MODEL", _StubModel(target_idx=0, num_classes=len(classes)))
+    pred_ok = asyncio.run(api_main.predict(_make_upload(_sample_jpeg_bytes())))
+    assert pred_ok.recognized is True
+    assert pred_ok.display_name == "Baklava"
+    assert pred_ok.recipe is not None
+    assert pred_ok.recipe["display_name"] == "Baklava"
+    assert pred_ok.message is None
+
+    # Low-confidence unrecognized prediction (confidence = 1/3 < 0.50)
+    monkeypatch.setattr(api_main, "MODEL", _UniformStubModel(num_classes=len(classes)))
+    pred_unk = asyncio.run(api_main.predict(_make_upload(_sample_jpeg_bytes())))
+    assert pred_unk.recognized is False
+    assert pred_unk.recipe is None
+    assert pred_unk.display_name is None
+    assert pred_unk.message is not None and "bulunamadı" in pred_unk.message
+
+    allergy_unk = asyncio.run(
+        api_main.check_allergy(_make_upload(_sample_jpeg_bytes()), allergens="balik")
+    )
+    assert allergy_unk.recognized is False
+    assert allergy_unk.safe is False
+    assert allergy_unk.recipe is None
+    assert allergy_unk.message is not None and "bulunamadı" in allergy_unk.message
