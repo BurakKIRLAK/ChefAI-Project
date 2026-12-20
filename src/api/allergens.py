@@ -4,71 +4,59 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+SUPPORTED_ALLERGENS: tuple[str, ...] = (
+    "gluten",
+    "sut",
+    "yumurta",
+    "et",
+    "tavuk",
+    "avokado",
+    "nohut",
+    "balik",
+    "findik",
+)
+
+# Explicit mapping for all 30 curated ChefAI dish classes using SUPPORTED_ALLERGENS.
+# Notes on dishes outside the 9 tracked keys:
+# - firin_sebze, patates_kizartmasi, zeytinyagli_fasulye: naturally free of the 9 tracked allergens.
+# - midye (midye tava): contains gluten (batter); shellfish is outside the current 9-key schema.
+# - simit: contains gluten; sesame is outside the current 9-key schema.
+DISH_ALLERGENS: dict[str, tuple[str, ...]] = {
+    "avokado_tost": ("gluten", "avokado"),
+    "baklava": ("gluten", "sut", "yumurta", "findik"),
+    "borek": ("gluten", "sut", "yumurta", "et"),
+    "bulgur_pilavi": ("gluten",),
+    "domates_corbasi": ("gluten", "sut"),
+    "etli_nohut": ("et", "nohut"),
+    "firin_sebze": (),
+    "gozleme": ("gluten", "sut", "et"),
+    "hamsi_tava": ("balik",),
+    "izgara_tavuk": ("tavuk",),
+    "karniyarik": ("et",),
+    "kek": ("gluten", "sut", "yumurta", "findik"),
+    "kisir": ("gluten",),
+    "kofte": ("gluten", "sut", "yumurta", "et"),
+    "kurabiye": ("gluten", "sut", "yumurta", "findik"),
+    "kuru_fasulye": ("et",),
+    "lahmacun": ("gluten", "et"),
+    "manti": ("gluten", "sut", "yumurta", "et"),
+    "mercimek_corbasi": ("gluten",),
+    "midye": ("gluten",),
+    "omlet": ("sut", "yumurta"),
+    "pankek": ("gluten", "sut", "yumurta"),
+    "patates_kizartmasi": (),
+    "pirinc_pilavi": ("gluten", "sut"),
+    "pizza": ("gluten", "sut", "et"),
+    "simit": ("gluten",),
+    "sutlac": ("sut",),
+    "tavuk_suyu_corba": ("gluten", "yumurta", "tavuk"),
+    "yaprak_sarma": ("et",),
+    "zeytinyagli_fasulye": (),
+}
+
 ALLERGENS: dict[str, list[str]] = {
-    "gluten": [
-        "avokado_tost",
-        "baklava",
-        "borek",
-        "bulgur_pilavi",
-        "domates_corbasi",
-        "gozleme",
-        "kek",
-        "kisir",
-        "kofte",
-        "kurabiye",
-        "lahmacun",
-        "manti",
-        "mercimek_corbasi",
-        "midye",
-        "pankek",
-        "pirinc_pilavi",
-        "pizza",
-        "simit",
-        "tavuk_suyu_corba",
-    ],
-    "sut": [
-        "baklava",
-        "borek",
-        "domates_corbasi",
-        "gozleme",
-        "kek",
-        "kofte",
-        "kurabiye",
-        "manti",
-        "omlet",
-        "pankek",
-        "pirinc_pilavi",
-        "pizza",
-        "sutlac",
-    ],
-    "yumurta": [
-        "baklava",
-        "borek",
-        "kek",
-        "kofte",
-        "kurabiye",
-        "manti",
-        "omlet",
-        "pankek",
-        "tavuk_suyu_corba",
-    ],
-    "et": [
-        "borek",
-        "etli_nohut",
-        "gozleme",
-        "karniyarik",
-        "kofte",
-        "kuru_fasulye",
-        "lahmacun",
-        "manti",
-        "pizza",
-        "yaprak_sarma",
-    ],
-    "tavuk": ["izgara_tavuk", "tavuk_suyu_corba"],
-    "avokado": ["avokado_tost"],
-    "nohut": ["etli_nohut"],
-    "balik": ["hamsi_tava"],
-    "findik": ["baklava", "kek", "kurabiye"],
+    allergen: sorted(dish for dish, tags in DISH_ALLERGENS.items() if allergen in tags)
+    for allergen in SUPPORTED_ALLERGENS
 }
 
 _TR_ASCII_MAP = str.maketrans("çğıöşüÇĞİÖŞÜ", "cgiosuCGIOSU")

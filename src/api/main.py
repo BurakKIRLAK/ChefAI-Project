@@ -11,6 +11,7 @@ from typing import Any
 
 import torch
 from fastapi import FastAPI, File, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from prometheus_fastapi_instrumentator import Instrumentator
 from pydantic import BaseModel, Field
@@ -37,28 +38,41 @@ from src.utils import DEFAULT_CHECKPOINT_PATH
 MODEL: torch.nn.Module | None = None
 WEIGHTS_LOADED: bool = False
 MODEL_PATH = os.getenv("MODEL_PATH", str(DEFAULT_CHECKPOINT_PATH))
+MODEL_NAME_ACTIVE: str = ModelConfig().model_name
 IMAGE_SIZE = ModelConfig().image_size
 DEVICE = get_device()
 TRANSFORM = get_eval_transforms(IMAGE_SIZE)
 IDX_TO_CLASS_ACTIVE: dict[int, str] = dict(IDX_TO_CLASS)
 
 
+def _parse_cors_origins(raw: str) -> list[str]:
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins if origins else ["*"]
+
+
+CORS_ORIGINS: list[str] = _parse_cors_origins(os.getenv("CORS_ORIGINS", "*"))
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Manage model lifecycle across FastAPI startup and shutdown."""
-    global MODEL, WEIGHTS_LOADED, IDX_TO_CLASS_ACTIVE
+    global MODEL, WEIGHTS_LOADED, IDX_TO_CLASS_ACTIVE, MODEL_NAME_ACTIVE
     spec = ModelLoadSpec(
         model_path=Path(MODEL_PATH),
         cfg=ModelConfig(),
         fallback_classes=CLASSES,
         device=DEVICE,
     )
-    model, idx_to_class, val_acc = initialize_model(spec)
+    model, idx_to_class, val_acc, model_name = initialize_model(spec)
     MODEL = model
     WEIGHTS_LOADED = val_acc is not None
     IDX_TO_CLASS_ACTIVE = idx_to_class
+    MODEL_NAME_ACTIVE = model_name
     if WEIGHTS_LOADED:
-        print(f"[chefai-api] Model loaded: {spec.model_path} (val_acc={val_acc})")
+        print(
+            f"[chefai-api] Model loaded: {spec.model_path} "
+            f"(model={MODEL_NAME_ACTIVE}, classes={len(IDX_TO_CLASS_ACTIVE)}, val_acc={val_acc})"
+        )
     else:
         print(f"[chefai-api] WARNING: {spec.model_path} missing, using random weights")
     yield
@@ -67,6 +81,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="ChefAI", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials="*" not in CORS_ORIGINS,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 Instrumentator().instrument(app).expose(app)
 
 
@@ -114,6 +135,8 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "model_loaded": MODEL is not None,
         "weights_loaded": WEIGHTS_LOADED,
+        "model_name": MODEL_NAME_ACTIVE,
+        "num_classes": len(IDX_TO_CLASS_ACTIVE),
         "device": str(DEVICE),
         "model_path": MODEL_PATH,
     }

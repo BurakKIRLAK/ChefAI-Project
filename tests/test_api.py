@@ -11,7 +11,14 @@ from PIL import Image
 from starlette.datastructures import Headers
 
 from src.api import main as api_main
-from src.api.allergens import normalize_allergen_key
+from src.api.allergens import (
+    ALLERGENS,
+    DISH_ALLERGENS,
+    SUPPORTED_ALLERGENS,
+    evaluate_allergens,
+    normalize_allergen_key,
+)
+from src.models.config import FALLBACK_CLASSES
 
 
 class _StubModel(nn.Module):
@@ -108,3 +115,25 @@ def test_health_reports_weights_status(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(api_main, "WEIGHTS_LOADED", True)
     status_ready = asyncio.run(api_main.health())
     assert status_ready["weights_loaded"] is True
+    assert "model_name" in status_ready
+    assert "num_classes" in status_ready
+
+
+def test_all_30_classes_covered_in_allergen_mapping() -> None:
+    assert len(FALLBACK_CLASSES) == 30
+    assert set(DISH_ALLERGENS.keys()) == set(FALLBACK_CLASSES)
+
+    supported = set(SUPPORTED_ALLERGENS)
+    for dish, keys in DISH_ALLERGENS.items():
+        assert set(keys).issubset(supported), f"Unsupported allergen key in {dish}: {keys}"
+
+    for key in SUPPORTED_ALLERGENS:
+        expected = sorted(d for d, tags in DISH_ALLERGENS.items() if key in tags)
+        assert ALLERGENS[key] == expected
+
+    # Spot-check warning & safe responses across diverse dishes
+    assert len(evaluate_allergens("baklava", ["gluten", "findik"])) == 2
+    assert evaluate_allergens("hamsi_tava", ["sut", "avokado"]) == []
+    assert len(evaluate_allergens("hamsi_tava", ["balik"])) == 1
+    assert evaluate_allergens("firin_sebze", list(SUPPORTED_ALLERGENS)) == []
+    assert evaluate_allergens("zeytinyagli_fasulye", list(SUPPORTED_ALLERGENS)) == []
